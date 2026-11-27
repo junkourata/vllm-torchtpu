@@ -1157,7 +1157,7 @@ def test_rotary_base_never_uses_content_recovery_and_warns(
 @pytest.mark.parametrize(
     ("additional_config", "expected"),
     [
-        ({}, False),
+        ({}, True),
         ({"tpu_rope_in_graph": False}, False),
         ({"tpu_rope_in_graph": True}, True),
     ],
@@ -1180,21 +1180,29 @@ def test_in_graph_enabled_rejects_non_bool(value: object) -> None:
         rope_in_graph_flag.in_graph_enabled(config)
 
 
-@pytest.mark.parametrize("enabled", [False, True])
-def test_tier1_reads_the_flag_from_the_current_vllm_config(enabled: bool) -> None:
+@pytest.mark.parametrize(
+    ("additional_config", "expected"),
+    [
+        ({}, rope_in_graph.InGraphCosSinCache),
+        ({"tpu_rope_in_graph": True}, rope_in_graph.InGraphCosSinCache),
+        ({"tpu_rope_in_graph": False}, torch.Tensor),
+    ],
+)
+def test_tier1_reads_the_flag_from_the_current_vllm_config(
+    additional_config: dict[str, object], expected: type
+) -> None:
     """No monkeypatching: the flag reaches Tier 1 through `set_current_vllm_config`."""
     from vllm.config import DeviceConfig, VllmConfig, set_current_vllm_config
     from vllm.model_executor.layers.rotary_embedding import RotaryEmbedding
 
     config = VllmConfig(
         device_config=DeviceConfig(device="cpu"),
-        additional_config={"tpu_rope_in_graph": enabled},
+        additional_config=additional_config,
     )
     with set_current_vllm_config(config):
         rope = RotaryEmbedding(
             _HEAD_SIZE, _HEAD_SIZE, 128, 10000.0, True, torch.float32
         )
-    expected = rope_in_graph.InGraphCosSinCache if enabled else torch.Tensor
     assert isinstance(rope.cos_sin_cache, expected)
 
 

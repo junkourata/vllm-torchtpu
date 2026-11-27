@@ -27,7 +27,7 @@ from torch_tpu._internal.profiler import TpuProfilerConfig
 from vllm.model_executor.layers.rotary_embedding.base import RotaryEmbeddingBase
 from vllm.v1.core.sched.output import SchedulerOutput as VllmSchedulerOutput
 
-from vllm_torchtpu import envs, profiler_trace
+from vllm_torchtpu import envs, profiler_trace, rope_in_graph_flag
 from vllm_torchtpu.additional_config_flags import (
     DEFER_KV_CONNECTOR_INIT_KEY,
     EMIT_PLACEMENT_KEY,
@@ -83,6 +83,9 @@ TPU_ARTIFACT_STORE_KEY = "tpu_artifact_store"
 # compile cache key.
 # The single-host multi-port DP section only sets the launch topology, under
 # which each engine compiles the same programs as under internal-LB DP.
+# `tpu_rope_in_graph` is hashed as a resolved bool in
+# `compute_tpu_compilation_hash`, so stripping the raw key lets `{}` and
+# explicit `{"tpu_rope_in_graph": true}` share caches.
 HASH_IGNORED_ADDITIONAL_CONFIG_KEYS = frozenset(
     {
         PHASED_PROFILER_DECODE_ONLY_KV_LEN_THRESHOLD_KEY,
@@ -102,6 +105,7 @@ HASH_IGNORED_ADDITIONAL_CONFIG_KEYS = frozenset(
         RAIDEN_RL_PARALLELISM_KEY,
         RAIDEN_RL_BIND_IP_KEY,
         RAIDEN_RL_VERIFY_WEIGHTS_KEY,
+        rope_in_graph_flag.KEY,
         tpu_multiport_dp.SECTION,
     }
 )

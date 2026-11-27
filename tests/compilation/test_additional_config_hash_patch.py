@@ -25,7 +25,10 @@ from types import SimpleNamespace
 import pytest
 from vllm.config import VllmConfig
 
-from vllm_torchtpu import _patch_vllm_config_hash_ignore_diagnostics
+from vllm_torchtpu import (
+    _patch_vllm_config_hash_ignore_diagnostics,
+    rope_in_graph_flag,
+)
 from vllm_torchtpu.additional_config_flags import (
     DEFER_KV_CONNECTOR_INIT_KEY,
     EMIT_PLACEMENT_KEY,
@@ -235,6 +238,7 @@ def test_ignored_keys_match_the_keys_the_runner_reads(patched_compile_factors):
         RAIDEN_RL_PARALLELISM_KEY,
         RAIDEN_RL_BIND_IP_KEY,
         RAIDEN_RL_VERIFY_WEIGHTS_KEY,
+        rope_in_graph_flag.KEY,
         tpu_multiport_dp.SECTION,
     } == HASH_IGNORED_ADDITIONAL_CONFIG_KEYS
     assert patched_compile_factors(_StubVllmConfig({})) == patched_compile_factors(
@@ -285,3 +289,50 @@ def test_paw_connector_warmth_setting_reuses_compile_cache(patched_compile_facto
 def test_vocab_parallel_sampling_setting_reuses_compile_cache(patched_compile_factors):
     baseline = patched_compile_factors(_StubVllmConfig())
     assert patched_compile_factors(_StubVllmConfig({SAMPLING_KEY: "all"})) == baseline
+
+
+def test_rope_in_graph_combined_compile_key(patched_compile_factors, monkeypatch):
+    """Raw key is stripped from VllmConfig; resolved bool enters TPU hash."""
+    from vllm_torchtpu.compilation import tpu_compiler
+
+    def _cfg(extra: dict[str, object]):
+        cfg = _StubVllmConfig(extra)
+        cfg.cache_config = SimpleNamespace(
+            resolved_gpu_memory_utilization=0.9,
+            num_gpu_blocks=1024,
+            num_gpu_blocks_override=None,
+            mamba_cache_mode="none",
+            mamba_block_size=3072,
+            prefix_match_unit=None,
+        )
+        cfg.model_config = SimpleNamespace(
+            max_model_len=4096, architecture="Qwen3_5MoeForCausalLM"
+        )
+        cfg.scheduler_config = SimpleNamespace(
+            max_num_batched_tokens=2048, max_num_seqs=16
+        )
+        cfg.parallel_config = SimpleNamespace(
+            data_parallel_size=1,
+            decode_context_parallel_size=1,
+            prefill_context_parallel_size=1,
+        )
+        return cfg
+
+    baseline = patched_compile_factors(_StubVllmConfig({}))
+    for val in (True, False):
+        assert (
+            patched_compile_factors(_StubVllmConfig({rope_in_graph_flag.KEY: val}))
+            == baseline
+        )
+
+    monkeypatch.setattr(tpu_compiler, "_iter_runtime_cache_key_files", lambda: [])
+
+    def _combined(extra: dict[str, object]):
+        return (
+            patched_compile_factors(_StubVllmConfig(extra)),
+            tpu_compiler.compute_tpu_compilation_hash(_cfg(extra)),
+        )
+
+    default_key = _combined({})
+    assert default_key == _combined({rope_in_graph_flag.KEY: True})
+    assert default_key != _combined({rope_in_graph_flag.KEY: False})
