@@ -249,6 +249,7 @@ def test_manifest_preserves_lifecycle_dependencies():
         "patch_scheduler",
         "patch_mamba_checkpoint_free_order",
         "patch_divergent_hybrid_hits",
+        "patch_kv_decode_fast_path",
         "_patch_vllm_merge_multimodal_embeddings",
         "patch_mm_host_copies",
     ]
