@@ -299,3 +299,65 @@ def test_engram_entry_when_engine_core_ran_before_plugin_load(monkeypatch):
                 engram._NGRAM_LAYER_FIELDS[arch]
                 == engram._NGRAM_LAYER_FIELDS[pkg.CORE_ARCHITECTURES[0]]
             )
+
+
+@pytest.mark.parametrize(
+    ("arch", "served"),
+    [
+        ("Qwen4ExpExperimentalForCausalLM", True),
+        ("Qwen4ExpForCausalLM", False),
+        ("Qwen4ExpForConditionalGeneration", False),
+    ],
+)
+def test_plugin_load_wires_the_runner_setup_to_the_folder_proposer(arch, served):
+    """Plugin load (the real `register_model_directories()` over the listed
+    `MODEL_DIRECTORIES`, unpatched) installs the tier's config hook and runner
+    setup; the runner's setup call (`run_model_setup`, the start of
+    `TPUModelRunner.__init__`) registers this directory's proposer for the MTP
+    draft only for the tier's architecture; core's architectures keep core's
+    config hook and no runner setup."""
+    from vllm.model_executor.models import ModelRegistry
+    from vllm.model_executor.models.config import MODELS_CONFIG_MAP
+
+    from vllm_torchtpu import patch_registry
+    from vllm_torchtpu.compilation import tpu_compiler
+    from vllm_torchtpu.models import register_model_directories
+    from vllm_torchtpu.models.qwen4_exp import experimental
+    from vllm_torchtpu.runner import model_adapters
+    from vllm_torchtpu.spec_decode import proposer_registry
+
+    def config(additional):
+        return SimpleNamespace(
+            model_config=SimpleNamespace(architecture=arch),
+            additional_config=additional,
+        )
+
+    with (
+        mock.patch.dict(ModelRegistry.models),
+        mock.patch.dict(MODELS_CONFIG_MAP),
+        mock.patch.dict(model_adapters._FACTORIES),
+        mock.patch.dict(model_adapters._SETUPS),
+        mock.patch.dict(proposer_registry._FACTORIES, clear=True),
+        mock.patch.dict(tpu_compiler._MODEL_CACHE_KEY_PATHS, clear=True),
+        mock.patch.dict(tpu_compiler._MODEL_ENV_FACTORS, clear=True),
+        mock.patch.object(tpu_compiler, "_COMPILE_HASH_COMPUTED", False),
+        mock.patch.object(patch_registry, "PATCHES", patch_registry.PATCHES),
+        mock.patch.object(patch_registry, "_completed_stages", set()),
+        mock.patch.object(hooks.plan, "bind") as bind,
+    ):
+        core_hook = MODELS_CONFIG_MAP.get(arch)
+        register_model_directories()
+        with_plan = config({"model_plan": {"profile": "agentx-c32"}})
+        if not served:
+            assert MODELS_CONFIG_MAP.get(arch) is core_hook
+            assert arch not in model_adapters._SETUPS
+            model_adapters.run_model_setup(with_plan)
+            bind.assert_not_called()
+            assert dict(proposer_registry._FACTORIES) == {}
+            return
+        assert MODELS_CONFIG_MAP[arch].__name__ == "TPUQwen4ExpExperimentalConfigHook"
+        assert model_adapters._SETUPS[arch] is experimental._setup_runner
+        model_adapters.run_model_setup(with_plan)
+        bind.assert_called_once_with(with_plan)
+        factories = dict(proposer_registry._FACTORIES)
+    assert factories == {"Qwen4ExpExperimentalMTP": hooks.make_draft_proposer}
