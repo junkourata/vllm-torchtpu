@@ -1482,13 +1482,13 @@ def _engine_patches_unreached(stage: str = "engine_core") -> set[str]:
     return expected - patch_registry._applied - patch_registry._declined
 
 
-def _check_engine_patches():
+def _check_engine_patches(stage: str = "engine_core"):
     from vllm.v1.core import kv_cache_utils
     from vllm.v1.core.sched.scheduler import Scheduler
     from vllm.v1.engine import core
 
     assert _PARENT_MARKER not in patch_registry._applied
-    assert not _engine_patches_unreached()
+    assert not _engine_patches_unreached(stage)
     assert (
         core.resolve_kv_cache_block_sizes is kv_cache_utils.resolve_kv_cache_block_sizes
     )
@@ -1520,7 +1520,7 @@ def _worker_entry(connection):
     )
 
     def before_worker_base(self, **kwargs):
-        _check_engine_patches()
+        _check_engine_patches(stage="worker_init")
         assert (
             "vllm_torchtpu:_patch_vllm_disable_compile_ranges"
             in patch_registry._applied
