@@ -3393,6 +3393,22 @@ def test_draft_inputs_reach_device_without_blocking(scenario, monkeypatch, h2d_c
     assert copies.staged
 
 
+def test_chunk_loop_inputs_caches_device_constants(monkeypatch):
+    """VLLM_TPU_PROPOSE_DEVICE_CONSTANTS=1 caches loop query_start_loc and
+    request_distribution inside `_chunk_loop_inputs` across calls."""
+    monkeypatch.setenv("VLLM_TPU_PROPOSE_DEVICE_CONSTANTS", "1")
+    proposer = _loop_inputs_proposer()
+    chunk = SimpleNamespace(
+        num_reqs=3, attn_ctx=SimpleNamespace(use_max_model_len=False)
+    )
+    first = proposer._chunk_loop_inputs(chunk, None)
+    second = proposer._chunk_loop_inputs(chunk, None)
+    assert first.query_start_loc is second.query_start_loc
+    assert first.request_distribution is second.request_distribution
+    assert first.query_start_loc.tolist() == [0, 1, 2, 3, 3]
+    assert first.request_distribution.tolist() == [3, 3, 3]
+
+
 def test_max_loop_bucket_is_the_padded_max_num_reqs():
     """The loop bucket p for max_num_reqs requests: the token padding that
     holds them, not max_num_reqs itself."""
