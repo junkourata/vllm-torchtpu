@@ -47,6 +47,7 @@ from vllm.model_executor.layers.vocab_parallel_embedding import (
 from vllm.model_executor.models.interfaces import (
     HasInnerState,
     IsHybrid,
+    MambaStateShapes,
     SupportsKVCacheGrouping,
 )
 from vllm.model_executor.models.qwen3_5 import Qwen3_5Model
@@ -548,7 +549,7 @@ class Qwen4ExpForCausalLM(nn.Module, HasInnerState, IsHybrid, SupportsKVCacheGro
     @classmethod
     def get_mamba_state_shape_from_config(
         cls, vllm_config: VllmConfig
-    ) -> tuple[tuple[int, ...], ...]:
+    ) -> MambaStateShapes:
         config = cast("Qwen4ExpTextConfig", vllm_config.model_config.hf_text_config)
         spec_config = vllm_config.speculative_config
         return MambaStateShapeCalculator.gated_delta_net_state_shape(
