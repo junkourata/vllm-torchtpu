@@ -255,7 +255,6 @@ def test_manifest_preserves_lifecycle_dependencies():
     )
     assert stages["model_load"] == [
         "maybe_patch_qwen3_vl",
-        "maybe_patch_qwen3_vl_video_prompt",
         "maybe_patch_qwen3_vl_hf_text",
         "maybe_patch_qwen3_vl_budget_inputs",
         "maybe_patch_qwen3_next",
