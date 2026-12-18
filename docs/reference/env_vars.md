@@ -53,6 +53,22 @@ At startup, `vllm-torchtpu` reports set environment variables that neither vLLM 
 
 `--additional-config '{"tpu_ray_rendezvous": {"master_addr": "<host>", "master_port": <port>}}'` overrides the TorchTPU `MASTER_ADDR` and `MASTER_PORT` forwarded to workers by `RayDistributedExecutorV2` on non-DP Ray runs (`TPU_MULTIHOST_BACKEND=ray`, `data_parallel_size == 1`), taking precedence over the derived defaults (`host_order[0]` and a random open port). Both keys are optional (`master_addr: str = ""`, `master_port: int = 0` to auto-select). Startup validation in `TpuPlatform.check_and_update_config()` rejects unknown keys, non-string or blank `master_addr`, non-integer / boolean / out-of-range `master_port` (`1..65535`), any non-default `tpu_ray_rendezvous` value without `TPU_MULTIHOST_BACKEND=ray`, and any non-default value when `data_parallel_size > 1`; `RayDistributedExecutorV2` also rejects loopback `master_addr` values on multi-host slices. The section does not change any compiled graph and is excluded from the compile cache key.
 
+### Qwen4Exp experimental tier: `model_plan` (`additional_config`)
+
+The experimental Qwen3.8-Flash tier (`models/qwen4_exp/experimental`) serves a Qwen4Exp checkpoint under its own architecture name. Select it with both flags:
+
+```bash
+--hf-overrides '{"architectures": ["Qwen4ExpExperimentalForCausalLM"]}'
+--additional-config '{"model_plan": {"profile": "agentx-c32"}}'
+```
+
+- `model_plan` is an object with one optional key, `profile`. `{}` selects the default profile, `agentx-c32`. Any other key, a non-object value or an unknown profile fails at startup. `"model_plan": null` counts as no plan.
+- Profiles: `agentx-c1`, `agentx-c4`, `agentx-c8`, `agentx-c16`, `agentx-c32` and `agentx-c48`. Each one fixes the feature values of one served agentx point (TP8, EP, MTP K=3, 256K context). There is one profile per client concurrency, because the points differ in values that no config field tells apart.
+- Limits: the tier admits only the block128 FP8 checkpoint, BF16 activations and 128-token KV blocks. Startup also fails for pipeline or context parallelism, DBO, EPLB or elastic EP (`experimental/config.py`).
+- With the architecture override and no `model_plan`, startup fails. With a `model_plan` and no override, startup also fails: core qwen4_exp would serve the checkpoint and ignore the plan.
+- The plan is part of the compile cache key.
+- Speculative decoding is not supported with a model plan yet: the config hook rejects a speculative config.
+
 ---
 
 ## 2. Parallelism, Mesh & Scheduling
