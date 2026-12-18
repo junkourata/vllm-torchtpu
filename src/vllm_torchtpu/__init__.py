@@ -1068,6 +1068,7 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
     import math
     import sys
     from dataclasses import replace
+    from typing import Any, cast
 
     from vllm.utils.math_utils import cdiv
     from vllm.v1.core import kv_cache_coordinator, kv_cache_planning, kv_cache_utils
@@ -1081,7 +1082,6 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
     from vllm_torchtpu.kv_cache_compat import (
         HAS_KV_CACHE_LAYER_CONFIG,
         FullAttentionSpec,
-        KVCacheLayerEntry,
         is_uniform_type_spec,
         iter_leaf_specs,
     )
@@ -1104,7 +1104,9 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
 
         FullAttentionSpec.max_memory_usage_bytes = full_attention_max_memory_usage_bytes
     elif not FullAttentionManager.__dict__.get("_tpu_pcp_max_alloc_patched", False):
-        original_max_alloc = FullAttentionManager.max_allocated_blocks_per_request
+        original_max_alloc = getattr(
+            FullAttentionManager, "max_allocated_blocks_per_request"
+        )
 
         @classmethod
         def _tpu_max_allocated_blocks_per_request(
@@ -1128,10 +1130,12 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
                 cls, config, block_size, dcp_sharded, vllm_config
             )
 
-        FullAttentionManager.max_allocated_blocks_per_request = (
-            _tpu_max_allocated_blocks_per_request
+        setattr(
+            FullAttentionManager,
+            "max_allocated_blocks_per_request",
+            _tpu_max_allocated_blocks_per_request,
         )
-        FullAttentionManager._tpu_pcp_max_alloc_patched = True
+        setattr(FullAttentionManager, "_tpu_pcp_max_alloc_patched", True)
 
     already_patched = getattr(
         kv_cache_utils, "_tpu_hybrid_pcp_block_sizes_patch", False
@@ -1165,8 +1169,13 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
             effective_block_size = math.lcm(
                 *(leaf.block_size for leaf in effective_specs.values())
             )
-            return replace(
-                spec, block_size=effective_block_size, kv_cache_specs=effective_specs
+            return cast(
+                KVCacheSpec,
+                replace(
+                    spec,
+                    block_size=effective_block_size,
+                    kv_cache_specs=effective_specs,
+                ),
             )
         if isinstance(spec, AttentionSpec):
             # Attention KV cache is partitioned along the 1D Context Parallel (CP)
@@ -1384,19 +1393,17 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
     # unmodified kv_cache_spec dict so initialization falls back cleanly to the
     # TPU hybrid/PCP cache coordinator without crashing or logging a false
     # promotion warning.
-    original_promote = kv_cache_planning._promote_local_kv_cache_specs
+    original_promote = cast(Any, kv_cache_planning._promote_local_kv_cache_specs)
     if not getattr(original_promote, "_tpu_hybrid_promote_patch", False):
 
-        def patched_promote(
-            kv_cache_spec: dict[str, KVCacheLayerEntry],
-        ) -> dict[str, KVCacheLayerEntry]:
+        def patched_promote(kv_cache_spec: dict[str, Any]) -> dict[str, Any]:
             try:
                 return original_promote(kv_cache_spec)
             except ValueError:
                 return kv_cache_spec
 
         patched_promote._tpu_hybrid_promote_patch = True
-        kv_cache_planning._promote_local_kv_cache_specs = patched_promote
+        cast(Any, kv_cache_planning)._promote_local_kv_cache_specs = patched_promote
 
     if not getattr(EngineCoreProc, "_tpu_engine_core_patch_wrapper", False):
         EngineCoreProc._tpu_original_run_engine_core = EngineCoreProc.run_engine_core

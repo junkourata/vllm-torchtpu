@@ -1856,7 +1856,7 @@ def _attention_backend_page(
 
 
 def multi_shapes_leaf_block_shape(
-    vllm_config: VllmConfig, leaf: KVCacheSpec
+    vllm_config: VllmConfig, leaf: KVCacheLayerEntry
 ) -> tuple[int, ...] | None:
     """Per-block geometry one leaf spec adds to a multi-shape KV layout.
 
