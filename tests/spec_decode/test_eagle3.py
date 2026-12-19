@@ -3555,6 +3555,26 @@ def test_draft_seed_fused_flag_alone_triggers_compiled_seed(monkeypatch):
     assert torch.equal(eager_gather, fused_gather)
     assert torch.equal(eager_rej, fused_rej)
 
+    # Flag on + partial-prefill override (non-empty
+    # discard_sampled_tokens_req_indices) -> skips _async_seed_inputs_compiled
+    # and scatters the override token into draft_input_ids.
+    monkeypatch.setenv("VLLM_TPU_DRAFT_SEED_FUSED", "1")
+    proposer._seed_overrides = lambda _sched, _rids, _start, rows, dset: torch.tensor(
+        [999 if int(r) in dset else inv for r in rows], dtype=torch.int32
+    )
+    ov_ids, _, ov_gather, ov_rej = proposer._prepare_draft_inputs(
+        chunk,
+        sampled_token_ids=[],
+        discard_sampled_tokens_req_indices=[0],
+        num_rejected_tokens_np=None,
+        scheduler_output=SimpleNamespace(scheduled_spec_decode_tokens={}),
+        next_tokens_device=fake_nt,
+    )
+    assert compiled_calls == 1
+    assert ov_ids.tolist() == [101, 999, 103, 104, 105, 55, 107, 107]
+    assert torch.equal(ov_gather, fused_gather)
+    assert torch.equal(ov_rej, fused_rej)
+
 
 def test_draft_gather_rows_clamps_negative_indices_to_row_zero():
     import inspect

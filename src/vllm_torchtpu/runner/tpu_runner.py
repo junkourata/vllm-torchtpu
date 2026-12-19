@@ -5084,7 +5084,9 @@ class TPUModelRunner(GPUModelRunner):
             # included: the rest of the step runs on the trimmed copy.
             scheduler_output = self._adaptive_verification.trim(scheduler_output)
         if self._mtp_prefill_only:
-            scheduler_output = self._strip_prefill_only_padding(scheduler_output)
+            scheduler_output = TPUModelRunner._strip_prefill_only_padding(
+                self, scheduler_output
+            )
         # Update cached state
         self._update_states(scheduler_output)
         if self._routed_experts is not None:
@@ -6632,8 +6634,8 @@ class TPUModelRunner(GPUModelRunner):
         assert self.speculative_config is not None
         padded_num_reqs = md.bonus_logits_indices.shape[0]
         vocab = logits.shape[-1]
-        temps, top_k, top_p = self._padded_sampling_params(
-            cur_start_idx, cur_end_idx, padded_num_reqs, logits.dtype, logits.device
+        temps, top_k, top_p = self._build_padded_sampling_params(
+            cur_start_idx, cur_end_idx, logits, padded_num_reqs=padded_num_reqs
         )
         topk_candidates = self._sampler_topk_candidates(
             cur_start_idx, cur_end_idx, None
@@ -11271,24 +11273,11 @@ class TPUModelRunner(GPUModelRunner):
         temp_dtype: torch.dtype | None = None,
         padded_num_reqs: int | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        return self._padded_sampling_params(
-            cur_start_idx,
-            cur_end_idx,
-            logits.shape[0] if padded_num_reqs is None else padded_num_reqs,
-            temp_dtype or logits.dtype,
-            logits.device,
-        )
-
-    def _padded_sampling_params(
-        self,
-        cur_start_idx: int,
-        cur_end_idx: int,
-        padded_num_reqs: int,
-        dtype: torch.dtype,
-        device: torch.device,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         # Stage [padded_num_reqs] on CPU with neutral padding, then use one
         # fixed-shape H2D copy per tensor to keep decode shape-stable.
+        if padded_num_reqs is None:
+            padded_num_reqs = logits.shape[0]
+        dtype = temp_dtype or logits.dtype
         num_active_reqs = cur_end_idx - cur_start_idx
         temps_cpu = torch.ones(padded_num_reqs, dtype=dtype)
         top_k_cpu = torch.zeros(padded_num_reqs, dtype=torch.int32)
