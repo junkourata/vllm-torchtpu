@@ -328,6 +328,9 @@ def test_register_layers_keeps_cores_entries(arch):
         mock.patch.dict(MODELS_CONFIG_MAP),
         mock.patch.dict(model_adapters._FACTORIES),
         mock.patch.dict(model_adapters._SETUPS),
+        # register_layers() runs the tier's register(), which adds its patch.
+        mock.patch.object(patch_registry, "PATCHES", patch_registry.PATCHES),
+        mock.patch.object(patch_registry, "_completed_stages", set()),
     ):
         register_layers()
         assert ModelRegistry.models[arch].load_model_cls() is Core
