@@ -3486,6 +3486,8 @@ def test_draft_seed_fused_flag_alone_triggers_compiled_seed(monkeypatch):
 
     proposer = object.__new__(e3.Eagle3Proposer)
     proposer.runner = SimpleNamespace(
+        _unfenced_h2d_sources=[],
+        _registered_h2d_sources=set(),
         device=torch.device("cpu"),
         input_batch=SimpleNamespace(req_ids=["r0", "r1"]),
     )
