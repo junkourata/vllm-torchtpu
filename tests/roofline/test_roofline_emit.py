@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, replace
+from functools import lru_cache
 from typing import TYPE_CHECKING, Literal
 
 import pytest
@@ -63,7 +64,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    from vllm_torchtpu.roofline.schema import ReferenceLayoutReport
+    from vllm_torchtpu.roofline.schema import ReferenceLayoutReport, ServingPlan
 
 _CEILING_KEYS: tuple[str, ...] = (
     "est_interactivity_tok_s",
@@ -2814,6 +2815,43 @@ def _candidate_identity(point: ParetoPoint) -> tuple[object, ...]:
     )
 
 
+@lru_cache(maxsize=8)
+def _cached_sort_invariance_plan(
+    fixture_name: str,
+    mode: Literal["mixed", "disagg"],
+    sort_by: Literal["throughput", "interactivity"],
+) -> ServingPlan:
+    """Solve once per (fixture, mode, sort_by) for sort-invariance and top-k tests."""
+    bundle = load_locked_bundle(fixture_name)
+    chip = CHIPS["tpu7x"]
+    scenario = make_scenario(
+        name=f"sort-invariance-{mode}",
+        isl=_SORT_SCENARIO_ISL,
+        osl=_SORT_SCENARIO_OSL,
+        prefix_hit_rate=_RESIDUAL_PREFIX_HIT_RATE if mode == "mixed" else 0.0,
+        concurrencies=(
+            _RESIDUAL_CONCURRENCIES
+            if mode == "mixed"
+            else _RESIDUAL_DISAGG_CONCURRENCIES
+        ),
+    )
+    max_chips = _BUDGET_EIGHT_CHIPS if mode == "mixed" else _RESIDUAL_DISAGG_CHIPS
+    return solve_serving_plan(
+        bundle.geometry,
+        bundle.dtypes,
+        chip,
+        scenario,
+        SolveOptions(
+            mode=mode,
+            include_pairs=mode == "disagg",
+            max_chips=max_chips,
+            max_instances=_POOL_TWO_INSTANCES if mode == "disagg" else None,
+            topologies=(TOPOLOGIES["2x2x1"], TOPOLOGIES["2x2x2"]),
+            sort_by=sort_by,
+        ),
+    )
+
+
 @pytest.mark.parametrize(
     "fixture_name",
     ["qwen3_5_397b_fp8.json", "glm_5_2_fp8.json"],
@@ -2824,51 +2862,8 @@ def test_sort_by_invariance_on_candidates_frontier_and_funnel(
     mode: Literal["mixed", "disagg"],
 ) -> None:
     """Keep candidate set, metrics, Pareto frontier, and funnel invariant to sort_by."""
-    bundle = load_locked_bundle(fixture_name)
-    chip = CHIPS["tpu7x"]
-    if mode == "mixed":
-        scenario = make_scenario(
-            name="sort-invariance-mixed",
-            isl=_SORT_SCENARIO_ISL,
-            osl=_SORT_SCENARIO_OSL,
-            prefix_hit_rate=_RESIDUAL_PREFIX_HIT_RATE,
-            concurrencies=_RESIDUAL_CONCURRENCIES,
-        )
-        opts_base = SolveOptions(
-            mode="mixed",
-            max_chips=_BUDGET_EIGHT_CHIPS,
-            topologies=(TOPOLOGIES["2x2x1"], TOPOLOGIES["2x2x2"]),
-        )
-    else:
-        scenario = make_scenario(
-            name="sort-invariance-disagg",
-            isl=_SORT_SCENARIO_ISL,
-            osl=_SORT_SCENARIO_OSL,
-            prefix_hit_rate=0.0,
-            concurrencies=_RESIDUAL_DISAGG_CONCURRENCIES,
-        )
-        opts_base = SolveOptions(
-            mode="disagg",
-            include_pairs=True,
-            max_chips=_RESIDUAL_DISAGG_CHIPS,
-            max_instances=_POOL_TWO_INSTANCES,
-            topologies=(TOPOLOGIES["2x2x1"], TOPOLOGIES["2x2x2"]),
-        )
-
-    plan_tput = solve_serving_plan(
-        bundle.geometry,
-        bundle.dtypes,
-        chip,
-        scenario,
-        replace(opts_base, sort_by="throughput"),
-    )
-    plan_inter = solve_serving_plan(
-        bundle.geometry,
-        bundle.dtypes,
-        chip,
-        scenario,
-        replace(opts_base, sort_by="interactivity"),
-    )
+    plan_tput = _cached_sort_invariance_plan(fixture_name, mode, "throughput")
+    plan_inter = _cached_sort_invariance_plan(fixture_name, mode, "interactivity")
 
     assert plan_tput.candidates
     tput_by_id = {_candidate_identity(pt): pt for pt in plan_tput.candidates}
@@ -2924,32 +2919,7 @@ def test_top_layouts_is_exact_deduped_prefix_across_modes(
     """Enforce zero duplicate struct keys and exact prefix slicing in top_layouts."""
     bundle = load_locked_bundle(fixture_name)
     chip = CHIPS["tpu7x"]
-    scenario = make_scenario(
-        name="topk-prefix-check",
-        isl=_SORT_SCENARIO_ISL,
-        osl=_SORT_SCENARIO_OSL,
-        prefix_hit_rate=_RESIDUAL_PREFIX_HIT_RATE if mode == "mixed" else 0.0,
-        concurrencies=(
-            _RESIDUAL_CONCURRENCIES
-            if mode == "mixed"
-            else _RESIDUAL_DISAGG_CONCURRENCIES
-        ),
-    )
-    max_chips = _BUDGET_EIGHT_CHIPS if mode == "mixed" else _RESIDUAL_DISAGG_CHIPS
-    plan = solve_serving_plan(
-        bundle.geometry,
-        bundle.dtypes,
-        chip,
-        scenario,
-        SolveOptions(
-            mode=mode,
-            include_pairs=mode == "disagg",
-            max_chips=max_chips,
-            max_instances=_POOL_TWO_INSTANCES if mode == "disagg" else None,
-            topologies=(TOPOLOGIES["2x2x1"], TOPOLOGIES["2x2x2"]),
-            sort_by=sort_by,
-        ),
-    )
+    plan = _cached_sort_invariance_plan(fixture_name, mode, sort_by)
     assert plan.candidates
     unbounded = top_layouts(plan, top_k=None)
     struct_keys = [_point_struct_key(pt) for pt in unbounded]

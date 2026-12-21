@@ -23,6 +23,8 @@ from vllm_torchtpu.models.qwen4_exp.experimental.kernels.qsa_rpa import (
     dcp_combine_step,
 )
 
+_dcp_combine_step_jit = jax.jit(dcp_combine_step)
+
 
 @pytest.mark.parametrize("rank", [0, 1])
 def test_whole_row_gate_matches_sliced(rank):
@@ -33,8 +35,8 @@ def test_whole_row_gate_matches_sliced(rank):
     lse_pair = lse_pair.at[1, :5].set(-jnp.inf)
     qgate = jnp.asarray(rng.normal(0, 1, (tokens, heads, 2 * dim)), jnp.bfloat16)
     r = jnp.asarray([rank], jnp.int32)
-    want = jax.jit(dcp_combine_step)(out_pair, lse_pair, qgate[..., dim:], r)
-    got = jax.jit(dcp_combine_step)(out_pair, lse_pair, qgate, r)
+    want = _dcp_combine_step_jit(out_pair, lse_pair, qgate[..., dim:], r)
+    got = _dcp_combine_step_jit(out_pair, lse_pair, qgate, r)
     assert got.shape == want.shape
     np.testing.assert_array_equal(
         np.asarray(jax.lax.bitcast_convert_type(got, jnp.uint16)),
