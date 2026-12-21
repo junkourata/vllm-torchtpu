@@ -111,9 +111,9 @@ def _worker(
 
 
 def test_flag_default_off_and_hash_ignored():
-    assert _stage3_send_park_enabled(_config(), True) is False
-    assert _stage3_send_park_enabled(_config(park=True), False) is False
-    assert _stage3_send_park_enabled(_config(park=True), True) is True
+    assert _stage3_send_park_enabled(_config(spec=object()), True) is False
+    assert _stage3_send_park_enabled(_config(spec=object(), park=True), False) is False
+    assert _stage3_send_park_enabled(_config(spec=object(), park=True), True) is True
     assert STAGE3_PARK_SEND_REGISTRATION_KEY in HASH_IGNORED_ADDITIONAL_CONFIG_KEYS
 
 
@@ -131,9 +131,24 @@ def test_non_pipeline_producer_ignores_flag(monkeypatch):
         "warning",
         lambda msg, *args: warnings.append(msg % args),
     )
-    assert _stage3_send_park_enabled(_config(pp=1, park=True), True) is False
+    assert (
+        _stage3_send_park_enabled(_config(pp=1, spec=object(), park=True), True)
+        is False
+    )
     assert len(warnings) == 1
     assert "not a pipeline producer" in warnings[0]
+
+
+def test_producer_without_speculative_decoding_ignores_flag(monkeypatch):
+    warnings: list[str] = []
+    monkeypatch.setattr(
+        tpu_connector.logger,
+        "warning",
+        lambda msg, *args: warnings.append(msg % args),
+    )
+    assert _stage3_send_park_enabled(_config(spec=None, park=True), True) is False
+    assert len(warnings) == 1
+    assert "speculative decoding" in warnings[0]
 
 
 def test_parked_sends_wait_register_then_arm_finishes():

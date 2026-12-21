@@ -561,6 +561,12 @@ def _stage3_send_park_enabled(vllm_config: VllmConfig, is_producer: bool) -> boo
             STAGE3_PARK_SEND_REGISTRATION_KEY,
         )
         return False
+    if vllm_config.speculative_config is None:
+        logger.warning(
+            "Ignoring additional_config[%r]: requires speculative decoding",
+            STAGE3_PARK_SEND_REGISTRATION_KEY,
+        )
+        return False
     return True
 
 
@@ -3498,7 +3504,8 @@ class TPURaidenConnectorWorker:
         """Whether a finished receive delivered a submitted load's bytes;
         release-only and failed receives did not."""
         return (
-            req_id in self._stage3_submitted_load_metas
+            req_id in self._stage3_submitted_loads
+            and req_id in self._stage3_submitted_load_metas
             and req_id not in self._failed_recving
         )
 

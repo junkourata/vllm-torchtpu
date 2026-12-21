@@ -9530,6 +9530,7 @@ def test_release_only_supersedes_parked_destination_wait():
     worker._raiden_controller_facade = _FakeRaidenControllerFacade()
     worker._raiden_controller_address = "decode:27000"
     worker._raiden_work_unit = SimpleNamespace()
+    worker._stage3_reserve_destination = lambda dest, meta, tp_group: False
     parked_meta = LoadMeta(
         uuid=55,
         source_req_id="src-1",
@@ -9541,11 +9542,23 @@ def test_release_only_supersedes_parked_destination_wait():
         src_data_replica_idx=0,
         src_parallelism=1,
     )
-    worker._stage3_destination_waits["dst-1"] = (parked_meta, time.time() + 60.0)
+    first_meta = TPUConnectorMetadata()
+    first_meta.reqs_to_load["dst-1"] = parked_meta
+    worker._submit_stage3_loads(first_meta, worker._raiden_transfer_engine)
+    assert "dst-1" in worker._stage3_destination_waits
+    assert "dst-1" in worker._stage3_submitted_load_metas
+    assert "dst-1" not in worker._stage3_submitted_loads
+
     released = []
-    worker._stage3_release_producer_registration = (
-        lambda dest, meta, synchronous=False: released.append((dest, meta.uuid))
-    )
+
+    def _fake_release(dest, meta, synchronous=False):
+        released.append((dest, meta.uuid))
+        if meta.report_completion:
+            worker._done_recving.add(dest)
+
+    worker._stage3_release_producer_registration = _fake_release
+    settled = []
+    worker._stage3_finish_destination = lambda req_id, ok: settled.append((req_id, ok))
     meta = TPUConnectorMetadata()
     meta.reqs_to_load["dst-1"] = dataclasses.replace(
         parked_meta, release_only=True, report_completion=True
@@ -9553,3 +9566,7 @@ def test_release_only_supersedes_parked_destination_wait():
     worker._submit_stage3_loads(meta, worker._raiden_transfer_engine)
     assert "dst-1" not in worker._stage3_destination_waits
     assert released == [("dst-1", 55)]
+
+    _, done_recving = worker.get_finished(set())
+    assert done_recving == {"dst-1"}
+    assert settled == [("dst-1", False)]
