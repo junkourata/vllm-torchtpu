@@ -11,8 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""CPU unit tests for VLLM_TPU_STAGE3_PARK_SEND_REGISTRATION and
-Stage3SendParking."""
+"""CPU unit tests for parked Stage-3 send registration."""
 
 from __future__ import annotations
 
@@ -21,10 +20,8 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 import pytest
-import torch
 
-from vllm_torchtpu import envs
-from vllm_torchtpu.compilation import tpu_compiler
+from vllm_torchtpu.additional_config_flags import STAGE3_PARK_SEND_REGISTRATION_KEY
 from vllm_torchtpu.distributed.kv_transfer import stage3_send_park, tpu_connector
 from vllm_torchtpu.distributed.kv_transfer.connector_metadata import (
     SendMeta,
@@ -32,24 +29,20 @@ from vllm_torchtpu.distributed.kv_transfer.connector_metadata import (
 )
 from vllm_torchtpu.distributed.kv_transfer.tpu_connector import (
     TPURaidenConnectorWorker,
+    _stage3_send_park_enabled,
     _Stage3RegisteredSend,
 )
+from vllm_torchtpu.runner.utils import HASH_IGNORED_ADDITIONAL_CONFIG_KEYS
 
 
 class _FakeEvent:
-    def __init__(self, *, ready: bool = True, error: Exception | None = None):
-        self._ready = ready
+    def __init__(self, *, error: Exception | None = None):
         self._error = error
         self.recorded = False
-        self.queried = 0
         self.synchronized = 0
 
     def record(self) -> None:
         self.recorded = True
-
-    def query(self) -> bool:
-        self.queried += 1
-        return self._ready
 
     def synchronize(self) -> None:
         self.synchronized += 1
@@ -57,29 +50,38 @@ class _FakeEvent:
             raise self._error
 
 
-def _send_meta(
-    uuid: int, *, registered_ahead: bool = False, num_tokens: int = 16
-) -> SendMeta:
+def _send_meta(uuid: int, *, registered_ahead: bool = False) -> SendMeta:
     return SendMeta(
         uuid=uuid,
         local_block_ids=[1, 2],
         expiration_time=1_000.0,
-        num_tokens=num_tokens,
+        num_tokens=16,
         registered_ahead=registered_ahead,
     )
 
 
-def _worker(*, pp: int = 8, spec: object | None = object()) -> TPURaidenConnectorWorker:
+def _config(*, pp: int = 8, spec: object | None = None, park: bool | None = None):
+    additional = {} if park is None else {STAGE3_PARK_SEND_REGISTRATION_KEY: park}
+    return NS(
+        parallel_config=NS(pipeline_parallel_size=pp),
+        speculative_config=spec,
+        additional_config=additional,
+    )
+
+
+def _worker(
+    *, park: bool, pp: int = 8, spec: object | None = object()
+) -> TPURaidenConnectorWorker:
     worker = object.__new__(TPURaidenConnectorWorker)
     worker.is_producer = True
     worker.tp_rank = 0
-    worker.vllm_config = NS(
-        parallel_config=NS(pipeline_parallel_size=pp),
-        speculative_config=spec,
-    )
+    worker.vllm_config = _config(pp=pp, spec=spec, park=park)
     worker._ensure_raiden_transfer_engine = lambda: NS()
-    worker._local_raiden_transfer_rank = lambda: 3
     worker._flattened_kv_cache_tensors = lambda: ["kv_tensor_0"]
+    worker._stage3_send_park_enabled = _stage3_send_park_enabled(
+        worker.vllm_config, True
+    )
+    worker._stage3_parked_sends = None
     worker._stage3_registered_sends = {}
     worker._stage3_pending_submits = {}
     worker._stage3_submitted_loads = {}
@@ -95,8 +97,6 @@ def _worker(*, pp: int = 8, spec: object | None = object()) -> TPURaidenConnecto
     worker._stage3_terminal_loads = set()
     worker._stage3_finished_loads_pending_cleanup = set()
     worker._stage3_destination_waits = {}
-    worker._stage3_send_park_decided = False
-    worker._stage3_send_park = None
     worker._stage3_reported_sends = set()
     worker._done_sending = set()
     worker._done_recving = set()
@@ -110,141 +110,67 @@ def _worker(*, pp: int = 8, spec: object | None = object()) -> TPURaidenConnecto
     return worker
 
 
-def test_default_off_and_compile_cache_ignored():
-    assert envs.VLLM_TPU_STAGE3_PARK_SEND_REGISTRATION is False
-    assert stage3_send_park.enabled() is False
-    assert (
-        "VLLM_TPU_STAGE3_PARK_SEND_REGISTRATION"
-        in tpu_compiler._TPU_COMPILE_ENV_IGNORED
-    )
+def test_flag_default_off_and_hash_ignored():
+    assert _stage3_send_park_enabled(_config(), True) is False
+    assert _stage3_send_park_enabled(_config(park=True), False) is False
+    assert _stage3_send_park_enabled(_config(park=True), True) is True
+    assert STAGE3_PARK_SEND_REGISTRATION_KEY in HASH_IGNORED_ADDITIONAL_CONFIG_KEYS
 
 
-def test_stage3_send_parking_fifo_drain_and_finishes():
-    park = stage3_send_park.Stage3SendParking(transfer_rank=2)
-    assert len(park) == 0
-    assert park.parked_req_ids() == set()
-    # note_finished on empty parking is a no-op.
-    park.note_finished(["r-unknown"])
-
-    m0 = TPUConnectorMetadata(reqs_to_send={"r0": _send_meta(10), "r1": _send_meta(11)})
-    m1 = TPUConnectorMetadata(reqs_to_send={"r2": _send_meta(12)})
-    ev0 = _FakeEvent(ready=True)
-    ev1 = _FakeEvent(ready=False)
-
-    park.park(m0, ev0)
-    park.park(m1, ev1)
-    assert len(park) == 2
-    assert park.parked_req_ids() == {"r0", "r1", "r2"}
-
-    # Finishes arrive out of order + include an unrelated request id.
-    park.note_finished(["r2", "r0", "not-parked"])
-
-    events: list[tuple[str, object]] = []
-
-    def register(meta: TPUConnectorMetadata) -> None:
-        events.append(("register", sorted(meta.reqs_to_send)))
-
-    def arm_finished(req_id: str) -> None:
-        events.append(("arm_finished", req_id))
-
-    drained = park.drain(register, arm_finished)
-    assert drained == 2
-    assert len(park) == 0
-    assert park.parked_req_ids() == set()
-    # Both events synchronized (even ready ev0, to surface deferred errors).
-    assert ev0.queried == 1 and ev0.synchronized == 1
-    assert ev1.queried == 1 and ev1.synchronized == 1
-    assert events == [
-        ("register", ["r0", "r1"]),
-        ("arm_finished", "r0"),
-        ("register", ["r2"]),
-        ("arm_finished", "r2"),
-    ]
-    assert park.counts == {
-        "parks": 2,
-        "sends": 3,
-        "drains": 1,
-        "ready": 1,
-        "waited": 1,
-        "finishes": 2,
-    }
+def test_flag_rejects_non_bool():
+    cfg = _config()
+    cfg.additional_config = {STAGE3_PARK_SEND_REGISTRATION_KEY: "true"}
+    with pytest.raises(ValueError, match=STAGE3_PARK_SEND_REGISTRATION_KEY):
+        _stage3_send_park_enabled(cfg, True)
 
 
-def test_stage3_send_parking_surfaces_deferred_device_error():
-    park = stage3_send_park.Stage3SendParking(transfer_rank=0)
-    m0 = TPUConnectorMetadata(reqs_to_send={"r0": _send_meta(10)})
-    ev0 = _FakeEvent(ready=True, error=RuntimeError("deferred device failure"))
-    park.park(m0, ev0)
-
-    registered: list[TPUConnectorMetadata] = []
-    with pytest.raises(RuntimeError, match="deferred device failure"):
-        park.drain(registered.append, lambda _r: None)
-    assert registered == []
-    assert len(park) == 1
-
-
-def test_worker_default_off_keeps_blocking_sync(monkeypatch):
-    monkeypatch.setattr(
-        envs, "VLLM_TPU_STAGE3_PARK_SEND_REGISTRATION", False, raising=False
-    )
-    worker = _worker(pp=8, spec=object())
-    calls: list[tuple[str, object]] = []
-    worker._register_stage3_producer_sends = lambda meta: calls.append(
-        ("register", sorted(meta.reqs_to_send))
-    )
-
-    meta = TPUConnectorMetadata(reqs_to_send={"r0": _send_meta(1)})
-    with patch.object(
-        tpu_connector,
-        "synchronize_tensors",
-        side_effect=lambda ts, *, wait: calls.append(("sync", (list(ts), wait))),
-    ):
-        worker.process_send_load(meta)
-
-    assert worker._stage3_send_park is None
-    assert calls == [
-        ("sync", (["kv_tensor_0"], True)),
-        ("register", ["r0"]),
-    ]
-
-
-def test_worker_non_pipeline_producer_does_not_engage_parking(monkeypatch):
-    monkeypatch.setattr(
-        envs, "VLLM_TPU_STAGE3_PARK_SEND_REGISTRATION", True, raising=False
-    )
-    worker = _worker(pp=1, spec=object())
+def test_non_pipeline_producer_ignores_flag(monkeypatch):
     warnings: list[str] = []
     monkeypatch.setattr(
         tpu_connector.logger,
         "warning",
         lambda msg, *args: warnings.append(msg % args),
     )
-
-    assert worker._stage3_send_parking() is None
-    # Decision is cached so the warning logs only once.
-    assert worker._stage3_send_parking() is None
+    assert _stage3_send_park_enabled(_config(pp=1, park=True), True) is False
     assert len(warnings) == 1
     assert "not a pipeline producer" in warnings[0]
 
 
-def test_worker_pipeline_producer_parks_drains_and_arms_finished(monkeypatch):
-    monkeypatch.setattr(
-        envs, "VLLM_TPU_STAGE3_PARK_SEND_REGISTRATION", True, raising=False
+def test_parked_sends_wait_register_then_arm_finishes():
+    event = _FakeEvent()
+    parked = stage3_send_park.ParkedSends(
+        TPUConnectorMetadata(reqs_to_send={"r0": _send_meta(10), "r1": _send_meta(11)}),
+        event,
     )
-    created_events: list[_FakeEvent] = []
+    parked.note_finished(["r1", "not-parked", "r0"])
 
-    def make_event() -> _FakeEvent:
-        ev = _FakeEvent(ready=True)
-        created_events.append(ev)
-        return ev
-
-    monkeypatch.setattr(torch, "tpu", NS(Event=make_event), raising=False)
-
-    worker = _worker(pp=8, spec=object())
-    events: list[tuple[str, object]] = []
+    calls: list[tuple[str, object]] = []
 
     def register(meta: TPUConnectorMetadata) -> None:
-        events.append(
+        calls.append(("register", (event.synchronized, sorted(meta.reqs_to_send))))
+
+    parked.register(register, lambda req_id: calls.append(("finish", req_id)))
+    assert calls == [
+        ("register", (1, ["r0", "r1"])),
+        ("finish", "r0"),
+        ("finish", "r1"),
+    ]
+
+
+def test_parked_sends_surface_deferred_device_error():
+    parked = stage3_send_park.ParkedSends(
+        TPUConnectorMetadata(reqs_to_send={"r0": _send_meta(10)}),
+        _FakeEvent(error=RuntimeError("deferred device failure")),
+    )
+    registered: list[TPUConnectorMetadata] = []
+    with pytest.raises(RuntimeError, match="deferred device failure"):
+        parked.register(registered.append, lambda _r: None)
+    assert registered == []
+
+
+def _record_calls(worker: TPURaidenConnectorWorker, calls: list):
+    def register(meta: TPUConnectorMetadata) -> None:
+        calls.append(
             ("register", sorted(meta.reqs_to_send), sorted(meta.reqs_to_release))
         )
         for req_id, send in meta.reqs_to_send.items():
@@ -257,53 +183,75 @@ def test_worker_pipeline_producer_parks_drains_and_arms_finished(monkeypatch):
             )
 
     worker._register_stage3_producer_sends = register
+    return (
+        patch.object(
+            tpu_connector,
+            "synchronize_tensors",
+            side_effect=lambda ts, *, wait: calls.append(("sync", list(ts), wait)),
+        ),
+        patch.object(
+            tpu_connector,
+            "record_fence_event",
+            side_effect=lambda: calls.append(("event",)) or _FakeEvent(),
+        ),
+    )
+
+
+def test_worker_default_off_keeps_blocking_sync():
+    worker = _worker(park=False)
+    calls: list[tuple] = []
+    sync, event = _record_calls(worker, calls)
+    with sync, event:
+        worker.process_send_load(
+            TPUConnectorMetadata(reqs_to_send={"r0": _send_meta(1)})
+        )
+    assert worker._stage3_parked_sends is None
+    assert calls == [("sync", ["kv_tensor_0"], True), ("register", ["r0"], [])]
+
+
+def test_worker_without_speculative_config_registers_immediately():
+    worker = _worker(park=True, spec=None)
+    calls: list[tuple] = []
+    sync, event = _record_calls(worker, calls)
+    with sync, event:
+        worker.process_send_load(
+            TPUConnectorMetadata(reqs_to_send={"r0": _send_meta(1)})
+        )
+    assert worker._stage3_parked_sends is None
+    assert calls == [("register", ["r0"], [])]
+
+
+def test_worker_parks_registers_and_arms_finished():
+    worker = _worker(park=True)
+    calls: list[tuple] = []
+    sync, event = _record_calls(worker, calls)
 
     step1 = TPUConnectorMetadata(
-        reqs_to_send={"r1": _send_meta(101, registered_ahead=False)},
+        reqs_to_send={"r1": _send_meta(101)},
         reqs_to_release={"old": 99},
     )
-    with patch.object(
-        tpu_connector,
-        "synchronize_tensors",
-        side_effect=lambda ts, *, wait: events.append(("sync", (list(ts), wait))),
-    ):
+    with sync, event:
         worker.process_send_load(step1)
-
-    # Step 1 enqueued non-blocking sync, recorded event, parked metadata.
-    assert events == [("sync", (["kv_tensor_0"], False))]
-    assert len(created_events) == 1 and created_events[0].recorded
-    assert worker._stage3_send_park is not None
-    assert len(worker._stage3_send_park) == 1
+    assert calls == [("sync", ["kv_tensor_0"], False), ("event",)]
+    assert worker._stage3_parked_sends is not None
     assert "r1" not in worker._stage3_registered_sends
 
-    # Mutating caller metadata after park must not affect parked copy.
+    # The parked copy is independent of the caller's metadata.
     step1.reqs_to_send.clear()
     step1.reqs_to_release.clear()
 
-    # Scheduler finishes r1 while step1 is still parked.
+    # The scheduler finishes r1 while its registration is parked.
     worker.get_finished(finished_req_ids={"r1"})
 
-    # Step 2 has only a registered-ahead send (e.g. next prompt finish):
-    # drains step1, registers r1, arms r1's finish transition, then registers r2
-    # immediately without syncing.
-    step2 = TPUConnectorMetadata(
-        reqs_to_send={"r2": _send_meta(102, registered_ahead=True)}
-    )
-    with patch.object(
-        tpu_connector,
-        "synchronize_tensors",
-        side_effect=lambda ts, *, wait: events.append(("sync", (list(ts), wait))),
-    ):
-        worker.process_send_load(step2)
-
-    assert created_events[0].synchronized == 1
-    assert len(worker._stage3_send_park) == 0
-    assert events == [
-        ("sync", (["kv_tensor_0"], False)),
-        ("register", ["r1"], ["old"]),
-        ("register", ["r2"], []),
-    ]
-    # r1 had its finish armed right after registration; r2 stays finish_pending.
+    # A registered-ahead send registers the parked step first, then itself.
+    with sync, event:
+        worker.process_send_load(
+            TPUConnectorMetadata(
+                reqs_to_send={"r2": _send_meta(102, registered_ahead=True)}
+            )
+        )
+    assert worker._stage3_parked_sends is None
+    assert calls[2:] == [("register", ["r1"], ["old"]), ("register", ["r2"], [])]
     assert worker._stage3_registered_sends["r1"].finish_pending is False
     assert math.isfinite(worker._stage3_registered_sends["r1"].expiration_time)
     assert worker._stage3_registered_sends["r2"].finish_pending is True

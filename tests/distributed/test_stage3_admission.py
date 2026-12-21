@@ -11,10 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""CPU gloo and unit tests for stage3_admission (all_staged, prepare, reserve,
-and expired)."""
+"""CPU gloo and unit tests for stage3_admission (prepare, reserve, and
+expired)."""
 
-import itertools
 import os
 import tempfile
 from types import SimpleNamespace
@@ -26,7 +25,6 @@ import torch.multiprocessing as mp
 from vllm_torchtpu.distributed.kv_transfer import stage3_admission as adm
 
 WORLD = 4
-PATTERNS = list(itertools.product([True, False], repeat=WORLD))
 
 
 def _rank(rank, init, q):
@@ -35,13 +33,6 @@ def _rank(rank, init, q):
     )
     try:
         group = SimpleNamespace(world_size=WORLD, cpu_group=dist.group.WORLD)
-        staged_out = [
-            (
-                adm.all_staged(pattern[rank], group, False),
-                adm.all_staged(pattern[rank], group, True),
-            )
-            for pattern in PATTERNS
-        ]
 
         # Each rank holds a different occupied page (rank + 1); page 0 is
         # reserved on all ranks. Only pages 5..7 are free on every rank.
@@ -114,7 +105,7 @@ def _rank(rank, init, q):
         assert seen_rf == [None]
 
         dist.barrier()
-        q.put((rank, staged_out))
+        q.put(rank)
     finally:
         dist.destroy_process_group()
 
@@ -128,7 +119,7 @@ def test_stage3_admission_gloo_collectives():
         try:
             for p in procs:
                 p.start()
-            res = [q.get(timeout=300) for _ in procs]
+            ranks = sorted(q.get(timeout=300) for _ in procs)
             for p in procs:
                 p.join(timeout=60)
                 assert p.exitcode == 0, f"rank exited with {p.exitcode}"
@@ -137,9 +128,7 @@ def test_stage3_admission_gloo_collectives():
                 if p.is_alive():
                     p.terminate()
                     p.join(timeout=10)
-    for _, out in res:
-        for pattern, (gathered, reduced) in zip(PATTERNS, out):
-            assert gathered == reduced == all(pattern), pattern
+    assert ranks == list(range(WORLD))
 
 
 def test_prepare_no_group_or_empty_skips_collective():

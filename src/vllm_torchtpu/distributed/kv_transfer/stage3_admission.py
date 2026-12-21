@@ -13,17 +13,10 @@
 # limitations under the License.
 """Batched Stage-3 destination admission over the TP CPU group.
 
-A ``_submit_stage3_loads`` pass admits parked loads (oldest first) and then the
-step's new loads. Without batching, each load runs its own TP CPU collectives:
-one MIN all-reduce of the staging free map to reserve pages free on every rank,
-plus one MAX all-reduce of the expiry flag when a load does not fit.
-
-``prepare`` replaces those per-load collectives with a single MIN all-reduce of
-``concat(free_map, 1 - expired_flags)``. Each load is then decided locally in
-the same order using the reduced map (zeroing allocated pages in place as each
-load reserves) and the reduced not-expired flags (``MIN(1 - expired) == 1 -
-MAX(expired)``). No collective runs when there are no candidates or when the
-group has a single rank.
+``prepare`` runs one MIN all-reduce of ``concat(free_map, not_expired_flags)``
+for a submit pass, replacing per-load free-map and expiry collectives. Every
+rank then decides each load locally, in the same order, from the reduced map
+and flags. No collective runs without candidates or with a single rank.
 """
 
 from __future__ import annotations
@@ -108,10 +101,10 @@ def prepare(
 ) -> BatchedAdmission:
     """Run one MIN all-reduce of ``local_free`` and candidate not-expired flags.
 
-    ``wait_hook`` (VLLM_TPU_KVL_INWAIT): issues the same collective
-    asynchronously; while it has not completed, ``wait_hook()`` runs one unit
-    of caller host work (returning False when none remains), then waits for the
-    collective. Every rank issues the same collective at the same point.
+    ``wait_hook`` issues the same collective asynchronously; while it has not
+    completed, ``wait_hook()`` runs one unit of caller host work (returning
+    False when none remains), then waits for the collective. Every rank issues
+    the same collective at the same point.
     """
     deadlines: dict[str, float] = {}
     flags = []
@@ -147,21 +140,3 @@ def prepare(
     reduced_flags = payload[n_free:].tolist()
     not_expired = {dest: bool(f) for (dest, _), f in zip(candidates, reduced_flags)}
     return BatchedAdmission(reduced_free, not_expired, deadlines, collectives)
-
-
-def all_staged(staged: bool, group: Any, one_reduce: bool) -> bool:
-    """Whether every rank of ``group`` staged its submit task for a load.
-
-    When ``one_reduce`` is True, runs a single int32 MIN all-reduce over
-    ``group.cpu_group`` instead of ``all_gather_object`` (which pickles flags
-    and runs two collectives).
-    """
-    import torch.distributed as dist
-
-    if one_reduce:
-        flag = torch.tensor([1 if staged else 0], dtype=torch.int32)
-        dist.all_reduce(flag, op=dist.ReduceOp.MIN, group=group.cpu_group)
-        return bool(flag.item())
-    ready: list[bool | None] = [None] * int(group.world_size)
-    dist.all_gather_object(ready, staged, group=group.cpu_group)
-    return all(ready)

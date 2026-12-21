@@ -4248,10 +4248,8 @@ class TestTPURaidenConnectorWorker:
             patch(f"{_MOD}.get_tp_group", return_value=group),
             patch.object(worker, "_stage3_tp_group", return_value=group),
             patch(
-                f"{_MOD}.torch.distributed.all_gather_object",
-                side_effect=lambda outputs, value, group: outputs.__setitem__(
-                    slice(None), [value, value]
-                ),
+                f"{_MOD}.min_over_group",
+                side_effect=lambda value, cpu_group: value,
             ),
             patch.object(
                 worker,

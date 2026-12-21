@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Stage-3 connector sub-mark timing tests (``VLLM_TPU_S3_SUBMARKS``)."""
+"""Stage-3 consumer destination-wait tests."""
 
 import contextlib
 from types import SimpleNamespace
@@ -20,9 +20,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from vllm_torchtpu import envs
-from vllm_torchtpu.compilation import tpu_compiler
-from vllm_torchtpu.distributed.kv_transfer import stage3_async as _s3a
 from vllm_torchtpu.distributed.kv_transfer.connector_metadata import (
     LoadMeta,
     TPUConnectorMetadata,
@@ -96,12 +93,6 @@ class _Rig:
             patch(f"{_MOD}.get_tp_group", return_value=self.group),
             patch.object(w, "_stage3_tp_group", return_value=self.group),
             patch(
-                "torch.distributed.all_gather_object",
-                side_effect=lambda out, value, group: out.__setitem__(
-                    slice(None), [value] * len(out)
-                ),
-            ),
-            patch(
                 "torch.distributed.all_reduce",
                 side_effect=lambda t, op=None, group=None: None,
             ),
@@ -123,55 +114,6 @@ class _Rig:
 
     def step(self, md):
         self.worker._submit_stage3_loads(md, self.engine)
-
-
-@pytest.mark.parametrize("marks", [False, True])
-def test_submarks_only_with_the_flag(marks):
-    rig = _Rig()
-    charged = []
-    with (
-        rig.env(),
-        patch.object(_s3a, "SUBMARKS", marks),
-        patch.object(
-            _s3a, "charge", side_effect=lambda name, ns: charged.append((name, ns))
-        ),
-    ):
-        rig.step(_md(dA=_meta(61, "sA", [1])))
-        _flush_stage3_submits(rig.worker)
-        rig.worker.get_finished()
-    names = {name for name, _ in charged}
-    if marks:
-        assert {
-            "s3_pass",
-            "s3_adm",
-            "s3_res",
-            "s3_stage",
-            "s3_ag",
-            "s3_disp",
-            "s3_sync",
-        } <= names, names
-        assert all(ns >= 0 for _, ns in charged)
-    else:
-        assert not names
-
-
-def test_submarks_records_expiry_when_destination_full():
-    rig = _Rig(no_room={"sFull"})
-    charged = []
-    with (
-        rig.env(),
-        patch.object(_s3a, "SUBMARKS", True),
-        patch.object(_s3a, "charge", side_effect=lambda name, ns: charged.append(name)),
-    ):
-        rig.step(_md(dF=_meta(62, "sFull", [1])))
-    names = set(charged)
-    assert {"s3_adm", "s3_res", "s3_exp", "s3_pass"} <= names, names
-
-
-def test_s3_submarks_flag_default_off_and_compile_ignored():
-    assert envs.VLLM_TPU_S3_SUBMARKS is False
-    assert "VLLM_TPU_S3_SUBMARKS" in envs.environment_variables
-    assert "VLLM_TPU_S3_SUBMARKS" in tpu_compiler._TPU_COMPILE_ENV_IGNORED
 
 
 @pytest.mark.parametrize("batched", [False, True])
@@ -280,3 +222,42 @@ def test_destination_wait_abort_while_parked_cleanup():
         rig.step(_md())
         _flush_stage3_submits(w)
         assert rig.facade.start_transfer.call_count == 0
+
+
+@pytest.mark.parametrize("report_completion", [False, True])
+def test_inline_load_settles_destination_once(report_completion):
+    """A landed inline load settles ok=True exactly once, reported or not;
+    failed, timed-out, and release-only loads never settle ok=True."""
+    rig = _Rig(budget=10.0)
+    w = rig.worker
+    md = _md(
+        dOk=_meta(91, "sOk", [1]),
+        dFail=_meta(92, "sFail", [2]),
+        dTimeout=_meta(93, "sTimeout", [3]),
+        dRelease=_meta(94, "sRelease", [4], release_only=True),
+    )
+    settled: list[tuple[str, bool]] = []
+
+    def land(_req_ids):
+        # Stand-in for _submit_stage3_loads accepting every non-release load.
+        for req_id in ("dOk", "dFail", "dTimeout"):
+            w._stage3_submitted_load_metas[req_id] = md.reqs_to_load[req_id]
+        w._done_recving.update({"dOk", "dRelease"})
+        w._failed_recving.add("dFail")
+
+    with (
+        rig.env(),
+        patch.object(w, "_submit_stage3_loads"),
+        patch.object(w, "_wait_for_recving", side_effect=land),
+        patch.object(
+            w,
+            "_stage3_finish_destination",
+            side_effect=lambda req_id, ok: settled.append((req_id, ok)),
+        ),
+    ):
+        w.process_send_load(
+            md, wait_for_completion=True, report_completion=report_completion
+        )
+        w.get_finished()
+
+    assert [s for s in settled if s[1]] == [("dOk", True)]
