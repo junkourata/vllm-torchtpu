@@ -241,6 +241,7 @@ def test_inline_load_settles_destination_once(report_completion):
     def land(_req_ids):
         # Stand-in for _submit_stage3_loads accepting every non-release load.
         for req_id in ("dOk", "dFail", "dTimeout"):
+            w._stage3_submitted_loads[req_id] = md.reqs_to_load[req_id].uuid
             w._stage3_submitted_load_metas[req_id] = md.reqs_to_load[req_id]
         w._done_recving.update({"dOk", "dRelease"})
         w._failed_recving.add("dFail")
