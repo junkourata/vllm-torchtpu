@@ -101,10 +101,6 @@ PATCHES = (
     # KV cache, scheduling, and offloading.
     Patch("vllm_torchtpu:_patch_vllm_compact_mamba_streaming_input", _ACTIVE),
     Patch(
-        "vllm_torchtpu.platforms.tpu_platform:_register_tpu_kv_connectors",
-        _ENGINE,
-    ),
-    Patch(
         "vllm_torchtpu:_patch_vllm_hybrid_pcp_block_sizes",
         _ENGINE,
         refresh="vllm_torchtpu:_patch_vllm_hybrid_pcp_block_sizes",
@@ -126,11 +122,18 @@ PATCHES = (
     # TODO(vllm-project/vllm#69568): Remove this patch once vLLM declares
     # SchedulerOutput.scheduled_spec_decode_flags and adds a draft-planning hook.
     Patch("vllm_torchtpu.structured_decoding.gaad:patch_scheduler", _ENGINE),
+    # TODO(vllm-project/vllm#61281): Remove this patch and
+    # RetainedCheckpointMambaManager once the pinned vLLM keeps a request's
+    # prompt-boundary Mamba state until it is freed and frees it after the
+    # request's attention blocks (vllm-project/vllm#61282).
     Patch(
         "vllm_torchtpu.core.mamba_checkpoint_retention:"
-        "patch_mamba_checkpoint_retention",
+        "patch_mamba_checkpoint_free_order",
         _ENGINE,
     ),
+    # TODO(vllm-project/vllm#66131): Remove this patch once the pinned vLLM
+    # bounds the connector local hit by every full-attention group
+    # (vllm-project/vllm#66132).
     Patch(
         "vllm_torchtpu.core.divergent_hybrid_hits:patch_divergent_hybrid_hits",
         _ENGINE,

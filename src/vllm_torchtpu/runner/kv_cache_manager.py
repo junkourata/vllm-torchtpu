@@ -69,6 +69,9 @@ from vllm_torchtpu.block_major_pool import (
     BlockMajorPoolLayout,
     unified_block_major_enabled,
 )
+from vllm_torchtpu.core.mamba_checkpoint_retention import (
+    maybe_retained_checkpoint_mamba_spec,
+)
 from vllm_torchtpu.core.runner_slot_mamba import (
     check_runner_slot_groups,
     maybe_runner_slot_mamba_spec,
@@ -479,10 +482,12 @@ class KVCacheManager:
             if isinstance(attn_module, MambaBase):
                 spec = attn_module.get_kv_cache_spec(self.runner.vllm_config)
                 if spec is not None:
-                    kv_cache_spec[layer_name] = maybe_runner_slot_mamba_spec(
-                        spec,
-                        self.runner.vllm_config,
-                        runner_owns_slots=runner_owns_mamba_slots,
+                    kv_cache_spec[layer_name] = maybe_retained_checkpoint_mamba_spec(
+                        maybe_runner_slot_mamba_spec(
+                            spec,
+                            self.runner.vllm_config,
+                            runner_owns_slots=runner_owns_mamba_slots,
+                        )
                     )
             # DSv4's attention, SWA, compressor and indexer caches all build
             # their own specs, as the reference does.
