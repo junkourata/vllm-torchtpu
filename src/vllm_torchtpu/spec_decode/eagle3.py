@@ -53,6 +53,7 @@ from vllm_torchtpu.spec_decode.utils import (
     maybe_share_embeddings,
     maybe_share_lm_head,
 )
+from vllm_torchtpu.structured_decoding import gaad
 from vllm_torchtpu.utils import fresh_buffer, synchronize_tensors
 
 if TYPE_CHECKING:
@@ -1260,8 +1261,6 @@ class Eagle3Proposer:
     def num_draft_steps(self) -> int:
         """Tokens the drafter proposes per request: num_speculative_tokens, or
         GaaD's drafter share of the row (the grammar may fill the rest)."""
-        from vllm_torchtpu.structured_decoding import gaad
-
         return gaad.draft_limit(self.vllm_config)
 
     def propose(
