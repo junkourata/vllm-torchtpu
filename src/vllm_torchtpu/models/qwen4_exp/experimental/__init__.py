@@ -141,6 +141,12 @@ def register() -> None:
             vllm_config=True,
         )
     )
+    # The engine core process runs VllmConfig.__post_init__ again after its
+    # handshake, with the config hooks marked done, so the n-gram layer table
+    # entry the hook writes in the front end is missing there.
+    patch_registry.register_patch(
+        patch_registry.Patch(f"{_PACKAGE}:_share_cores_engram_entry", ("engine_core",))
+    )
 
 
 def shared_features(vllm_config) -> dict:

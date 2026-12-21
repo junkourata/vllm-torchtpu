@@ -125,6 +125,7 @@ def test_block_table_version_patch_only_for_a_served_config(
 _BLOCK_TABLE_PATCH = (
     "vllm_torchtpu.models.qwen4_exp.experimental.patch:maybe_patch_block_table_version"
 )
+_ENGRAM_PATCH = "vllm_torchtpu.models.qwen4_exp.experimental:_share_cores_engram_entry"
 _INSTALL = (
     "vllm_torchtpu.models.qwen4_exp.experimental.runner.metadata."
     "_install_block_table_version"
@@ -133,8 +134,8 @@ _INSTALL = (
 
 @pytest.fixture
 def tier_patch_registry(monkeypatch):
-    """`patch_registry` whose manifest is only the entry the tier's register()
-    adds."""
+    """`patch_registry` whose manifest is only the entries the tier's
+    register() adds."""
     from vllm.model_executor.models import ModelRegistry
     from vllm.model_executor.models.config import MODELS_CONFIG_MAP
 
@@ -150,7 +151,10 @@ def tier_patch_registry(monkeypatch):
         mock.patch.dict(model_adapters._SETUPS),
     ):
         pkg.register()
-    assert [p.target for p in patch_registry.PATCHES] == [_BLOCK_TABLE_PATCH]
+    assert [p.target for p in patch_registry.PATCHES] == [
+        _BLOCK_TABLE_PATCH,
+        _ENGRAM_PATCH,
+    ]
     return patch_registry
 
 
@@ -189,3 +193,21 @@ def test_patch_registry_skips_a_config_without_a_model(tier_patch_registry):
     install.assert_not_called()
     # Not consumed: a later stage with a served config still installs it.
     assert _BLOCK_TABLE_PATCH not in tier_patch_registry._applied
+
+
+def test_engine_core_stage_gives_the_tier_cores_engram_entry(tier_patch_registry):
+    # The engine core process re-runs VllmConfig.__post_init__ after its
+    # handshake without the config hooks, so the entry the hook writes in the
+    # front end is missing there until the engine_core stage writes it.
+    from vllm.config import engram
+
+    with mock.patch.dict(engram._NGRAM_LAYER_FIELDS):
+        for arch in pkg.ARCHITECTURES:
+            engram._NGRAM_LAYER_FIELDS.pop(arch, None)
+        tier_patch_registry.apply("engine_core")
+        for arch in pkg.ARCHITECTURES:
+            assert (
+                engram._NGRAM_LAYER_FIELDS[arch]
+                == engram._NGRAM_LAYER_FIELDS[pkg.CORE_ARCHITECTURES[0]]
+            )
+    assert _ENGRAM_PATCH in tier_patch_registry._applied
