@@ -246,7 +246,7 @@ def group_max_num_blocks_per_req(
     spec = (
         group_or_spec.kv_cache_spec
         if _is_group_with_spec(group_or_spec)
-        else group_or_spec
+        else cast(KVCacheSpec, group_or_spec)
     )
     return int(spec.max_num_blocks_per_req(vllm_config, resolved_max_len))
 
