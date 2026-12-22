@@ -1875,9 +1875,8 @@ def multi_shapes_leaf_block_shape(
     from vllm.v1.kv_cache_interface import CircularBufferSpec
 
     spec = unwrap_layer_spec(leaf)
-    if (
-        (is_sliding_window_entry(leaf) and _is_mla_family_leaf(leaf))
-        or isinstance(spec, CircularBufferSpec)
+    if (is_sliding_window_entry(leaf) and _is_mla_family_leaf(leaf)) or isinstance(
+        spec, CircularBufferSpec
     ):
         return None
     if isinstance(spec, MLAAttentionSpec):
