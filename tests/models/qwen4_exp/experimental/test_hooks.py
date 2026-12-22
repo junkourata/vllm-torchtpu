@@ -144,6 +144,7 @@ def tier_patch_registry(monkeypatch):
 
     monkeypatch.setattr(patch_registry, "PATCHES", ())
     monkeypatch.setattr(patch_registry, "_applied", set())
+    monkeypatch.setattr(patch_registry, "_completed_stages", set())
     with (
         mock.patch.object(ModelRegistry, "register_model"),
         mock.patch.dict(MODELS_CONFIG_MAP),
@@ -211,3 +212,35 @@ def test_engine_core_stage_gives_the_tier_cores_engram_entry(tier_patch_registry
                 == engram._NGRAM_LAYER_FIELDS[pkg.CORE_ARCHITECTURES[0]]
             )
     assert _ENGRAM_PATCH in tier_patch_registry._applied
+
+
+def test_engram_entry_when_engine_core_ran_before_plugin_load(monkeypatch):
+    # The engine core process applies engine_core first and loads the plugins
+    # (the tier's register()) later, still before its handshake re-runs
+    # VllmConfig.__post_init__.
+    from vllm.config import engram
+    from vllm.model_executor.models import ModelRegistry
+    from vllm.model_executor.models.config import MODELS_CONFIG_MAP
+
+    from vllm_torchtpu import patch_registry
+    from vllm_torchtpu.runner import model_adapters
+
+    monkeypatch.setattr(patch_registry, "PATCHES", ())
+    monkeypatch.setattr(patch_registry, "_applied", set())
+    monkeypatch.setattr(patch_registry, "_completed_stages", set())
+    with (
+        mock.patch.dict(engram._NGRAM_LAYER_FIELDS),
+        mock.patch.object(ModelRegistry, "register_model"),
+        mock.patch.dict(MODELS_CONFIG_MAP),
+        mock.patch.dict(model_adapters._FACTORIES),
+        mock.patch.dict(model_adapters._SETUPS),
+    ):
+        for arch in pkg.ARCHITECTURES:
+            engram._NGRAM_LAYER_FIELDS.pop(arch, None)
+        patch_registry.apply("engine_core")
+        pkg.register()
+        for arch in pkg.ARCHITECTURES:
+            assert (
+                engram._NGRAM_LAYER_FIELDS[arch]
+                == engram._NGRAM_LAYER_FIELDS[pkg.CORE_ARCHITECTURES[0]]
+            )

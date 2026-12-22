@@ -268,6 +268,7 @@ PATCHES = (
 _applied: set[str] = set()
 _applying: set[str] = set()
 _active_stages: set[Stage] = set()
+_completed_stages: set[Stage] = set()
 _lock = RLock()
 _logger = logging.getLogger("vllm." + __name__)
 
@@ -297,8 +298,10 @@ def register_patch(patch: Patch) -> None:
 
     A model's experimental tier (`models/<model>/experimental/`) calls it from
     its `register()`, which runs at plugin load in every process, after the
-    `plugin_load` stage and before the other stages. Registering an equal patch
-    again is a no-op.
+    `plugin_load` stage. A stage can run before that: the engine core process
+    applies `engine_core` before it loads the plugins. A patch with a stage that
+    already ran in this process is applied at once, without configs. Registering
+    an equal patch again is a no-op.
     """
     global PATCHES
     if "plugin_load" in patch.stages:
@@ -310,6 +313,22 @@ def register_patch(patch: Patch) -> None:
                     raise ValueError(f"{patch.target} is already registered")
                 return
         PATCHES = (*PATCHES, patch)
+        ran = [s for s in patch.stages if s in _completed_stages]
+        if ran:
+            _apply_late(patch, ran[0])
+
+
+def _apply_late(patch: Patch, stage: Stage) -> None:
+    kwargs: dict[str, object] = {}
+    if patch.model_config:
+        kwargs["model_config"] = None
+    if patch.vllm_config:
+        kwargs["vllm_config"] = None
+    if _invoke(patch.target, **kwargs) is not False:
+        _applied.add(patch.target)
+        _logger.info(
+            "Completed TPU patch callback registered after %s: %s", stage, patch.target
+        )
 
 
 def apply(
@@ -353,6 +372,7 @@ def apply(
                     continue
                 _applied.add(patch.target)
                 applied.append(patch.target)
+            _completed_stages.add(stage)
         finally:
             _active_stages.discard(stage)
             if applied:

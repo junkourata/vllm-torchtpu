@@ -299,6 +299,25 @@ def test_register_patch_appends_once_and_applies(registry):
     callbacks.model.assert_called_once_with(vllm_config=vllm_cfg)
 
 
+def test_register_patch_applies_a_patch_whose_stage_already_ran(registry):
+    # The engine core process applies engine_core before it loads the plugins
+    # whose register() calls register_patch.
+    reg, callbacks = registry
+    callbacks.late = Mock(return_value=None)
+    callbacks.retry = Mock(return_value=False)
+    callbacks.later = Mock(return_value=None)
+    reg.apply("engine_core")
+    reg.register_patch(reg.Patch(f"{callbacks.__name__}:late", ("engine_core",)))
+    reg.register_patch(
+        reg.Patch(f"{callbacks.__name__}:retry", ("engine_core",), vllm_config=True)
+    )
+    reg.register_patch(reg.Patch(f"{callbacks.__name__}:later", ("model_load",)))
+    callbacks.late.assert_called_once_with()
+    callbacks.retry.assert_called_once_with(vllm_config=None)
+    callbacks.later.assert_not_called()
+    assert reg._applied == {f"{callbacks.__name__}:late"}
+
+
 def test_register_patch_rejects_a_conflicting_target_or_plugin_load(registry):
     reg, callbacks = registry
     target = f"{callbacks.__name__}:model"

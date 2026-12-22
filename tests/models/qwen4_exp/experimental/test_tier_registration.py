@@ -51,6 +51,7 @@ def test_register_adds_only_the_tiers_names():
         mock.patch.dict(model_adapters._FACTORIES),
         mock.patch.dict(model_adapters._SETUPS),
         mock.patch.object(patch_registry, "PATCHES", patch_registry.PATCHES),
+        mock.patch.object(patch_registry, "_completed_stages", set()),
     ):
         hooks_before = dict(MODELS_CONFIG_MAP)
         adapters_before = set(model_adapters._FACTORIES)
@@ -116,6 +117,7 @@ def _registries():
         mock.patch.dict(model_adapters._SETUPS),
         mock.patch.dict(vllm_engram._NGRAM_LAYER_FIELDS),
         mock.patch.object(patch_registry, "PATCHES", patch_registry.PATCHES),
+        mock.patch.object(patch_registry, "_completed_stages", set()),
         # A VllmConfig the tier serves runs platform_activation, whose BlockTable
         # patch would stay on the class for later tests; False also keeps it
         # out of patch_registry._applied.

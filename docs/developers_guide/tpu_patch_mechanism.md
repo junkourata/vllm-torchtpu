@@ -92,7 +92,10 @@ Patch(
 Shared code never names a model's `experimental/` code, so an experimental tier
 listed as its own model directory adds its entry from its `register()` with
 `patch_registry.register_patch(Patch(...))` instead. The entry is appended after
-`PATCHES` and cannot use `plugin_load`, which has already run.
+`PATCHES` and cannot use `plugin_load`, which has already run. If another of its
+stages already ran in that process (the engine core process applies `engine_core`
+before it loads the plugins), `register_patch` applies the entry at once, with no
+configs.
 
 ## Completion, retries, and model selection
 
