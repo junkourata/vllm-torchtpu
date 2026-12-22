@@ -1307,6 +1307,7 @@ class TestKVCacheManager:
         else:
             monkeypatch.setenv("TPU_SKIP_MAMBA_SCHEDULER_BLOCKS", env_value)
         self.runner._uniform_mamba_layout = uniform_mamba_layout
+        self.runner.cache_config.enable_prefix_caching = False
         self.runner.cache_config.num_gpu_blocks_override = pinned_blocks
 
         mock_attn = _attention_layer_mock()
@@ -1345,6 +1346,7 @@ class TestKVCacheManager:
         post-profile `num_gpu_blocks_override` at `max_num_reqs * stride + 1`
         and moves the `MambaSpec` layers to `RunnerSlotMambaManager`."""
         monkeypatch.delenv("TPU_SKIP_MAMBA_SCHEDULER_BLOCKS", raising=False)
+        self.runner.cache_config.enable_prefix_caching = False
         mock_get_layers.return_value = {f"mamba_{i}": DummyMamba2() for i in range(4)}
 
         entries = self.runner.get_kv_cache_spec()
@@ -1372,6 +1374,7 @@ class TestKVCacheManager:
         fit in HBM, preserves the pin when they fit, and `_uniform_mamba_layout`
         skips compact sizing."""
         monkeypatch.delenv("TPU_SKIP_MAMBA_SCHEDULER_BLOCKS", raising=False)
+        self.runner.cache_config.enable_prefix_caching = False
         mock_get_layers.return_value = {f"mamba_{i}": DummyMamba2() for i in range(4)}
         mem = "vllm_torchtpu.utils.torch.accelerator.get_memory_info"
 
@@ -1464,6 +1467,7 @@ class TestKVCacheManager:
         the KV-cache group count `G` (`G * max_num_reqs * stride + 1`) while summing
         exact per-layer bytes for `mamba_total_bytes`."""
         monkeypatch.delenv("TPU_SKIP_MAMBA_SCHEDULER_BLOCKS", raising=False)
+        self.runner.cache_config.enable_prefix_caching = False
         mem = "vllm_torchtpu.utils.torch.accelerator.get_memory_info"
         large_shapes = ((8, 128), (16, 64, 32))  # 133,120 B (2x small)
 
@@ -1524,6 +1528,7 @@ class TestKVCacheManager:
         """Hybrid Attention + MAMBA2 models move MAMBA2 layers to
         RunnerSlotMambaManager."""
         monkeypatch.delenv("TPU_SKIP_MAMBA_SCHEDULER_BLOCKS", raising=False)
+        self.runner.cache_config.enable_prefix_caching = False
         mock_attn = _attention_layer_mock()
         mock_attn.attn_type = AttentionType.DECODER
         mock_attn.num_kv_heads = 2

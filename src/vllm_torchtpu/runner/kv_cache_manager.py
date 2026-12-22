@@ -1795,10 +1795,9 @@ class KVCacheManager:
         for gid, group in enumerate(kv_cache_config.kv_cache_groups):
             layer_names = list(group.layer_names)
             builder_spec = group_spec_for_builder(group)
-            rep_spec = group_representative_spec(group)
             backend = self.runner._resolve_tpu_group_backend(layer_names, builder_spec)
-            if isinstance(rep_spec, AttentionSpec) and self.runner.use_spmd:
-                num_kv_heads = rep_spec.num_kv_heads
+            if isinstance(builder_spec, AttentionSpec) and self.runner.use_spmd:
+                num_kv_heads = builder_spec.num_kv_heads
                 parallel_config = self.runner.parallel_config
                 tp_size = parallel_config.tensor_parallel_size
                 assert num_kv_heads % tp_size == 0, (

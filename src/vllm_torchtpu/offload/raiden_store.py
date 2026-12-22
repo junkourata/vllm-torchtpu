@@ -127,7 +127,6 @@ from vllm_torchtpu.core.kv_cache_compat import (
     get_manager_cls,
     get_sliding_window,
     group_block_size,
-    group_layer_page_size_bytes,
     group_named_specs,
     group_representative_spec,
     group_total_page_size_bytes,
@@ -2023,19 +2022,26 @@ def resolve_attention_geometry(
     assert groups, "TPURaidenOffloadingConnector: no KV cache groups"
     # The geometry below is derived from the full `block_size`, while a
     # row-compressing spec's page stores block_size // tokens_per_state rows.
-    if any(compresses_rows(group_representative_spec(g)) for g in groups):
+    if any(compresses_rows(leaf) for g in groups for leaf in iter_leaf_specs(g)):
         raise NotImplementedError(
             "TPURaidenOffloadingConnector does not support attention specs whose "
             "page stores block_size // tokens_per_state rows"
         )
 
     if len(groups) == 1:
-        spec0 = group_representative_spec(groups[0])
-        assert is_full_attention_entry(groups[0]) and isinstance(
-            spec0, AttentionSpec
-        ), (
-            "TPURaidenOffloadingConnector: single-group models must be full-attention; "
-            f"got {type(spec0).__name__}"
+        leaves = iter_leaf_specs(groups[0])
+        assert leaves, "TPURaidenOffloadingConnector: KV cache group has no leaves"
+        for leaf in leaves:
+            assert is_full_attention_entry(leaf) and isinstance(leaf, AttentionSpec), (
+                "TPURaidenOffloadingConnector: single-group models must be "
+                f"full-attention; got {type(leaf).__name__}"
+            )
+        spec0 = leaves[0]
+        assert isinstance(spec0, AttentionSpec)
+        geometries = {_attention_geometry_key(leaf) for leaf in leaves}
+        assert len(geometries) == 1, (
+            "TPURaidenOffloadingConnector: single-group models must have uniform "
+            f"full-attention geometry; got {len(geometries)} distinct leaf geometries"
         )
     else:
         # In hybrid models, group 0 may be a Mamba layer; filter for attention groups.
@@ -2065,9 +2071,11 @@ def resolve_attention_geometry(
             _attention_geometry_key(s) == _attention_geometry_key(spec0)
             for s in attn_leaves
         ), "TPURaidenOffloadingConnector: attention groups disagree on geometry"
-        # Ensure all groups share the unified pool's padded page size.
+        # Ensure all leaves across all groups share the unified pool's padded page size.
         assert all(
-            group_layer_page_size_bytes(g) == spec0.page_size_bytes for g in groups
+            int(leaf.page_size_bytes) == spec0.page_size_bytes
+            for g in groups
+            for leaf in iter_leaf_specs(g)
         ), (
             "TPURaidenOffloadingConnector: unified pool groups must share one "
             "padded page size"

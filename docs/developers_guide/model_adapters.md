@@ -87,7 +87,9 @@ by subclassing `TpuOwnedKVCache`
   subclasses needing a different `ManagerConfig` override `get_kv_cache_config`.
 - Leave `kv_cache_shape(num_blocks)` at its default (`None`) to let
   `normalize_kv_cache_specs_for_tpu` normalize the spec and let the attention
-  backend derive the allocated tensor shape.
+  backend derive the allocated tensor shape. An integer `MLAAttentionSpec`
+  cannot use this default and must override `kv_cache_shape()`, since
+  `get_kv_cache_spec` raises `ValueError` when it is left at `None`.
 - Override `kv_cache_shape(num_blocks) -> tuple[int, ...]` to bypass
   normalization and allocate an exact tensor shape. The spec must then be an
   `MLAAttentionSpec`, the unified KV block pool must be off, the leading axis

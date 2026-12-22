@@ -2232,6 +2232,7 @@ def _kv_grouping_vllm_config(
                 decode_context_parallel_size=1,
                 prefill_context_parallel_size=1,
             ),
+            max_in_flight_tokens=2048,
         ),
     )
 

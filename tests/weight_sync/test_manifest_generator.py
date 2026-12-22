@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -881,3 +882,79 @@ def test_equal_width_gdn_in_proj_qkvz_tp2_round_trip() -> None:
     }
     converted = _assert_round_trip(manifest_json, hf)
     assert converted["in_proj_qkvz.weight"].shape == (16, 32)
+
+
+def test_transformers_backend_mapper_and_tp_aware_rmsnorm() -> None:
+    """Transformers-backend regex normalization and TPAwareRMSNorm round-trip."""
+
+    class TPAwareRMSNorm(nn.Module):
+        def __init__(self, hidden_size: int) -> None:
+            super().__init__()
+            self.weight = nn.Parameter(torch.ones(hidden_size, dtype=torch.bfloat16))
+            self.tp_size = 2
+
+    m = Qwen2ForCausalLM(tp_size=2)
+    m.model.base_model_prefix = "model"
+    m.model.norm = TPAwareRMSNorm(m.model.norm.weight.shape[0])
+    m.hf_to_vllm_mapper = SimpleNamespace(
+        orig_to_new_regex={
+            re.compile(r"^(?!model\.)((embed_tokens|layers|norm).*)"): r"model.\1",
+            re.compile(r"^(model\.)((?!embed_tokens|layers|norm).+)"): r"\2",
+            re.compile(r"^model\.(.+\.)*(lm_head.+)"): r"\2",
+            re.compile(r"(?<!\.attn)\.attn\.([qkv]_(?:scale|zero_point))$"): (
+                r".attn.attn.\1"
+            ),
+        },
+        orig_to_new_stacked={
+            "model.layers.0.self_attn.q_proj": (
+                "model.layers.0.self_attn.qkv_proj",
+                "q",
+            ),
+            "model.layers.0.self_attn.k_proj": (
+                "model.layers.0.self_attn.qkv_proj",
+                "k",
+            ),
+            "model.layers.0.self_attn.v_proj": (
+                "model.layers.0.self_attn.qkv_proj",
+                "v",
+            ),
+            "model.layers.0.mlp.gate_proj": ("model.layers.0.mlp.gate_up_proj", 0),
+            "model.layers.0.mlp.up_proj": ("model.layers.0.mlp.gate_up_proj", 1),
+        },
+    )
+    _assert_round_trip(generate_manifest(m, tp_size=2), build_qwen2_hf_weights())
+
+    # Non-"model" base_model_prefix inverts "model." -> "<bmp>."
+    m_bmp = Qwen2ForCausalLM(tp_size=1)
+    m_bmp.model.base_model_prefix = "transformer"
+    m_bmp.hf_to_vllm_mapper = SimpleNamespace(
+        orig_to_new_regex={
+            re.compile(r"^transformer\.(.+)"): r"model.\1",
+            re.compile(r"^(?!model\.)((embed_tokens|layers|norm).*)"): r"model.\1",
+            re.compile(r"^(model\.)((?!embed_tokens|layers|norm).+)"): r"\2",
+            re.compile(r"^model\.(.+\.)*(lm_head.+)"): r"\2",
+        },
+    )
+    hf_bmp = {
+        ("transformer." + k[len("model.") :] if k.startswith("model.") else k): v
+        for k, v in build_qwen2_hf_weights().items()
+    }
+    _assert_round_trip(generate_manifest(m_bmp, tp_size=1), hf_bmp)
+
+    # Mismatched base_model_prefix or conflicting orig_to_new_prefix fails closed
+    m_bad_bmp = Qwen2ForCausalLM()
+    m_bad_bmp.model.base_model_prefix = "model"
+    m_bad_bmp.hf_to_vllm_mapper = SimpleNamespace(
+        orig_to_new_regex={re.compile(r"^transformer\.(.+)"): r"model.\1"}
+    )
+    with pytest.raises(NotImplementedError, match="orig_to_new_regex"):
+        generate_manifest(m_bad_bmp)
+
+    m_conflict = Qwen2ForCausalLM()
+    m_conflict.model.base_model_prefix = "transformer"
+    m_conflict.hf_to_vllm_mapper = SimpleNamespace(
+        orig_to_new_prefix={"other.": "model."},
+        orig_to_new_regex={re.compile(r"^transformer\.(.+)"): r"model.\1"},
+    )
+    with pytest.raises(NotImplementedError, match="Conflicting prefix inversion"):
+        generate_manifest(m_conflict)

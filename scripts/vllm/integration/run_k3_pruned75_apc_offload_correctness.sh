@@ -289,7 +289,6 @@ serve() {
     --gpu-memory-utilization "${GPU_MEM_UTIL}" \
     --block-size "${BLOCK_SIZE}" \
     --enable-prefix-caching \
-    --mamba-cache-mode align \
     --enable-prompt-tokens-details \
     --compilation-config "{\"compile_sizes\":[${COMPILE_SIZES}]}" \
     --port "${PORT}" \
