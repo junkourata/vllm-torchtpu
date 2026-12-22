@@ -61,7 +61,7 @@ def test_fp8_linear_create_weights_sets_null_kernel_and_restores_factory():
     quant_config = VllmFp8Config(
         is_checkpoint_fp8_serialized=True,
         activation_scheme="dynamic",
-        weight_block_size=[128, 128],
+        weight_block_size=None,
     )
     method = VllmFp8LinearMethodTPU(quant_config)
     assert vllm_fp8.init_fp8_linear_kernel is orig_factory
