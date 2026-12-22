@@ -51,6 +51,35 @@ def test_fp8_config_rejects_store_dtype():
         )
 
 
+@pytest.mark.cpu_test
+def test_fp8_linear_create_weights_sets_null_kernel_and_restores_factory():
+    """create_weights populates fp8_linear with a null input_quant_key and
+    restores vllm's init_fp8_linear_kernel afterward."""
+    from vllm.model_executor.layers.quantization import fp8 as vllm_fp8
+
+    orig_factory = vllm_fp8.init_fp8_linear_kernel
+    quant_config = VllmFp8Config(
+        is_checkpoint_fp8_serialized=True,
+        activation_scheme="dynamic",
+        weight_block_size=[128, 128],
+    )
+    method = VllmFp8LinearMethodTPU(quant_config)
+    assert vllm_fp8.init_fp8_linear_kernel is orig_factory
+
+    layer = torch.nn.Module()
+    method.create_weights(
+        layer,
+        input_size_per_partition=128,
+        output_partition_sizes=[128],
+        input_size=128,
+        output_size=128,
+        params_dtype=torch.bfloat16,
+    )
+
+    assert method.fp8_linear.input_quant_key() is None
+    assert vllm_fp8.init_fp8_linear_kernel is orig_factory
+
+
 @pytest.mark.parametrize(
     "block_size,shard_size,deepseek_v4",
     [

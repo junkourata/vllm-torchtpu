@@ -93,6 +93,7 @@ from vllm_torchtpu.layers.adapter.quantization.configs import (
 )
 from vllm_torchtpu.layers.adapter.quantization.fp8 import (
     _NullInputQuantKernel,
+    _null_input_quant_kernel,
     resolve_online_fp8,
 )
 from vllm_torchtpu.layers.adapter.quantization.online_fp8 import map_online_fp8
@@ -742,16 +743,13 @@ class VllmNvfp4LinearMethod(ModelOptLinearMethod):
             linear_kernels, "init_nvfp4_linear_kernel", None
         )
 
-        def null_factory(*args: Any, **kwargs: Any) -> Any:
-            return _NullInputQuantKernel()
-
         try:
             if orig_init_nvfp4_modelopt is not None:
                 # pyrefly: ignore[bad-assignment]
-                modelopt_module.init_nvfp4_linear_kernel = null_factory
+                modelopt_module.init_nvfp4_linear_kernel = _null_input_quant_kernel
             if orig_init_nvfp4_linear is not None:
                 # pyrefly: ignore[bad-assignment]
-                linear_kernels.init_nvfp4_linear_kernel = null_factory
+                linear_kernels.init_nvfp4_linear_kernel = _null_input_quant_kernel
             ModelOptLinearMethod.create_weights(
                 self,
                 layer,
