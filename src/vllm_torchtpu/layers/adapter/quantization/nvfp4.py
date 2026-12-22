@@ -92,8 +92,8 @@ from vllm_torchtpu.layers.adapter.quantization.configs import (
     VllmQuantLinearConfig,
 )
 from vllm_torchtpu.layers.adapter.quantization.fp8 import (
-    _NullInputQuantKernel,
     _null_input_quant_kernel,
+    _NullInputQuantKernel,
     resolve_online_fp8,
 )
 from vllm_torchtpu.layers.adapter.quantization.online_fp8 import map_online_fp8
