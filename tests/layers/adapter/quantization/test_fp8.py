@@ -52,16 +52,22 @@ def test_fp8_config_rejects_store_dtype():
 
 
 @pytest.mark.cpu_test
-def test_fp8_linear_create_weights_sets_null_kernel_and_restores_factory():
+def test_fp8_linear_create_weights_sets_null_kernel_and_restores_factory(monkeypatch):
     """create_weights populates fp8_linear with a null input_quant_key and
     restores vllm's init_fp8_linear_kernel afterward."""
+    from types import SimpleNamespace
+
+    from vllm.distributed import parallel_state
     from vllm.model_executor.layers.quantization import fp8 as vllm_fp8
 
+    monkeypatch.setattr(
+        parallel_state, "_TP", SimpleNamespace(world_size=1, rank_in_group=0)
+    )
     orig_factory = vllm_fp8.init_fp8_linear_kernel
     quant_config = VllmFp8Config(
         is_checkpoint_fp8_serialized=True,
         activation_scheme="dynamic",
-        weight_block_size=None,
+        weight_block_size=[128, 128],
     )
     method = VllmFp8LinearMethodTPU(quant_config)
     assert vllm_fp8.init_fp8_linear_kernel is orig_factory
