@@ -29,10 +29,10 @@ from vllm.v1.kv_cache_interface import (
     UniformTypeKVCacheSpecs,
 )
 
+from vllm_torchtpu.core import kv_cache_compat as kcc
 from vllm_torchtpu.kv_cache_spec_normalizer import normalize_kv_cache_specs_for_tpu
 from vllm_torchtpu.layers.adapter.attention import PallasAttentionBackend
 from vllm_torchtpu.offload import raiden_store
-from vllm_torchtpu.runner import kv_cache_compat as kcc
 from vllm_torchtpu.runner.pcp.head_tail_sharding_plan import mla_kv_page_size
 from vllm_torchtpu.runner.tpu_pooling import compute_pooling_kv_cache_cap_bytes
 

@@ -121,13 +121,7 @@ from vllm.v1.metrics.cache_hit_source import CacheHitSource
 
 from vllm_torchtpu import envs, rope_in_graph_flag
 from vllm_torchtpu.block_major_pool import unified_block_major_enabled
-from vllm_torchtpu.logger import init_logger
-from vllm_torchtpu.offload.block_major_layout import (
-    BlockMajorContract,
-    resolve_block_major_contract,
-)
-from vllm_torchtpu.offload.metrics import SubBlockSourceCounts
-from vllm_torchtpu.runner.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     KVCacheLayerEntry,
     get_sliding_window,
     group_block_size,
@@ -142,6 +136,12 @@ from vllm_torchtpu.runner.kv_cache_compat import (
     iter_leaf_specs,
     unwrap_layer_spec,
 )
+from vllm_torchtpu.logger import init_logger
+from vllm_torchtpu.offload.block_major_layout import (
+    BlockMajorContract,
+    resolve_block_major_contract,
+)
+from vllm_torchtpu.offload.metrics import SubBlockSourceCounts
 
 if TYPE_CHECKING:
     import torch

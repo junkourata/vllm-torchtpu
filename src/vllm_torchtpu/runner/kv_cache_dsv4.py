@@ -30,6 +30,10 @@ from vllm.v1.kv_cache_interface import (
     SlidingWindowMLASpec,
 )
 
+from vllm_torchtpu.core.kv_cache_compat import (
+    KVCacheGroupEntry,
+    is_sliding_window_entry,
+)
 from vllm_torchtpu.kernels.deepseek_v4 import csa_cache_layout
 from vllm_torchtpu.kernels.deepseek_v4.compress_and_store import (
     config as compressor_config,
@@ -40,10 +44,6 @@ from vllm_torchtpu.layers.adapter.custom_ops.deepseek_v4.deepseek_v4_compressor 
 )
 from vllm_torchtpu.layers.core.attention_metadata import attention_block_table_width
 from vllm_torchtpu.logger import init_logger
-from vllm_torchtpu.runner.kv_cache_compat import (
-    KVCacheGroupEntry,
-    is_sliding_window_entry,
-)
 
 if TYPE_CHECKING:
     from vllm_torchtpu.runner.tpu_runner import TPUModelRunner

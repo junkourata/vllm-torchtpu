@@ -39,11 +39,11 @@ from vllm.utils.math_utils import cdiv
 from vllm.v1.pool.metadata import PoolingMetadata, PoolingStates
 
 from vllm_torchtpu.compilation.decorators import tpu_compile
-from vllm_torchtpu.layers.core.attention_metadata import stage_h2d_upload
-from vllm_torchtpu.runner.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     is_exact_full_attention_entry,
     unwrap_layer_spec,
 )
+from vllm_torchtpu.layers.core.attention_metadata import stage_h2d_upload
 
 
 class PromptTokenIdsTensor(torch.Tensor):

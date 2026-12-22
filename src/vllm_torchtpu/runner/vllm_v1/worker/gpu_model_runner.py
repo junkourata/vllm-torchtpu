@@ -105,12 +105,12 @@ from vllm.v1.worker.utils import (
     sanity_check_mm_encoder_outputs,
 )
 
-from vllm_torchtpu.logger import init_logger
-from vllm_torchtpu.runner.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     group_block_size,
     group_max_num_blocks_per_req,
     group_spec_kind,
 )
+from vllm_torchtpu.logger import init_logger
 from vllm_torchtpu.runner.vllm_v1.sample.logits_processor import build_logitsprocs
 from vllm_torchtpu.runner.vllm_v1.sample.logits_processor.interface import (
     LogitsProcessor,

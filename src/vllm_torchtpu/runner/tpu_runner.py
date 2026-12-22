@@ -91,6 +91,17 @@ from vllm_torchtpu.block_major_pool import BlockMajorPoolLayout
 from vllm_torchtpu.compilation import shape_variants
 from vllm_torchtpu.compilation.decorators import tpu_compile
 from vllm_torchtpu.compilation.helper_cache import helper_compile
+from vllm_torchtpu.core.kv_cache_compat import (
+    KVCacheGroupEntry,
+    KVCacheLayerEntry,
+    get_mamba_num_prefill_checkpoint_blocks,
+    get_mamba_prefill_checkpoint_alignment,
+    group_block_size,
+    group_layer_page_size_bytes,
+    group_max_num_blocks_per_req,
+    group_representative_spec,
+    is_mamba_entry,
+)
 from vllm_torchtpu.distributed import utils as dist_utils
 from vllm_torchtpu.distributed.kv_transfer.connector_names import (
     RAIDEN_PD_CONNECTOR_NAMES,
@@ -205,17 +216,6 @@ from vllm_torchtpu.runner import min_tokens as min_tokens_mask
 from vllm_torchtpu.runner import repetition_penalty as repetition_penalty_tracker
 from vllm_torchtpu.runner import utils as runner_utils
 from vllm_torchtpu.runner.kernel_block_table import install_kernel_block_tables
-from vllm_torchtpu.runner.kv_cache_compat import (
-    KVCacheGroupEntry,
-    KVCacheLayerEntry,
-    get_mamba_num_prefill_checkpoint_blocks,
-    get_mamba_prefill_checkpoint_alignment,
-    group_block_size,
-    group_layer_page_size_bytes,
-    group_max_num_blocks_per_req,
-    group_representative_spec,
-    is_mamba_entry,
-)
 from vllm_torchtpu.runner.kv_cache_manager import KVCacheManager
 from vllm_torchtpu.runner.mm_encoder_manager import (
     MMEncoderManager,

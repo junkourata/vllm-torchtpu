@@ -67,6 +67,21 @@ from vllm_torchtpu.block_major_pool import (
     BlockMajorPoolLayout,
     unified_block_major_enabled,
 )
+from vllm_torchtpu.core.kv_cache_compat import (
+    KVCacheLayerEntry,
+    group_block_size,
+    group_named_specs,
+    group_representative_spec,
+    group_spec_for_builder,
+    is_full_attention_entry,
+    iter_leaf_specs,
+    make_full_attention_entry,
+    make_mla_entry,
+    make_sliding_window_entry,
+    mark_entry_as_draft,
+    replace_layer_spec,
+    unwrap_layer_spec,
+)
 from vllm_torchtpu.core.runner_slot_mamba import (
     check_runner_slot_groups,
     maybe_runner_slot_mamba_spec,
@@ -99,21 +114,6 @@ from vllm_torchtpu.models.vllm.vllm_model_wrapper_context import (
     set_vllm_model_wrapper_context,
 )
 from vllm_torchtpu.platforms.tpu_platform import TpuPlatform
-from vllm_torchtpu.runner.kv_cache_compat import (
-    KVCacheLayerEntry,
-    group_block_size,
-    group_named_specs,
-    group_representative_spec,
-    group_spec_for_builder,
-    is_full_attention_entry,
-    iter_leaf_specs,
-    make_full_attention_entry,
-    make_mla_entry,
-    make_sliding_window_entry,
-    mark_entry_as_draft,
-    replace_layer_spec,
-    unwrap_layer_spec,
-)
 from vllm_torchtpu.runner.kv_cache_dsv4 import DsV4KVCacheAllocator
 from vllm_torchtpu.runner.model_adapters import ModelAdapter
 from vllm_torchtpu.utils import synchronize_tensors

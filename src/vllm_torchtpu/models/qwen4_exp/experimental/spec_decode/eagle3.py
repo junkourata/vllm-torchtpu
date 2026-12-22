@@ -37,6 +37,7 @@ from vllm.model_executor.model_loader import get_model_loader
 
 from vllm_torchtpu.compilation import decorators
 from vllm_torchtpu.compilation.decorators import tpu_compile
+from vllm_torchtpu.core.kv_cache_compat import is_full_attention_entry
 from vllm_torchtpu.layers.adapter import token_padding
 from vllm_torchtpu.layers.adapter.pipelined_fused_moe import (
     fixed_moe_collection_chunks,
@@ -50,7 +51,6 @@ from vllm_torchtpu.models.vllm.vllm_model_wrapper_context import (
     set_vllm_model_wrapper_context,
 )
 from vllm_torchtpu.platforms.pcp_validation import PcpStaticSupportValidator
-from vllm_torchtpu.runner.kv_cache_compat import is_full_attention_entry
 from vllm_torchtpu.spec_decode.eagle3 import Eagle3Proposer as _SharedEagle3Proposer
 from vllm_torchtpu.spec_decode.utils import (
     DraftChunkInputs,

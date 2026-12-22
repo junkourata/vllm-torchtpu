@@ -30,6 +30,15 @@ from vllm.v1.kv_cache_interface import (
 from vllm.v1.kv_cache_layout import KVCacheLayout as VllmKVCacheLayout
 
 from vllm_torchtpu import envs
+from vllm_torchtpu.core.kv_cache_compat import (
+    KVCacheLayerEntry,
+    can_layers_share_block_table,
+    is_sliding_window_entry,
+    make_full_attention_entry,
+    make_sliding_window_entry,
+    replace_layer_spec,
+    unwrap_layer_spec,
+)
 from vllm_torchtpu.gdn_pool_layout import pooled_gdn_state_dtypes
 from vllm_torchtpu.kv_cache_materializer import (
     can_share_attention_cache,
@@ -43,15 +52,6 @@ from vllm_torchtpu.layers.adapter.attention import (
     get_tpu_min_page_size,
 )
 from vllm_torchtpu.logger import init_logger
-from vllm_torchtpu.runner.kv_cache_compat import (
-    KVCacheLayerEntry,
-    can_layers_share_block_table,
-    is_sliding_window_entry,
-    make_full_attention_entry,
-    make_sliding_window_entry,
-    replace_layer_spec,
-    unwrap_layer_spec,
-)
 
 logger = init_logger(__name__)
 

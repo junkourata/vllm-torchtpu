@@ -33,6 +33,14 @@ from vllm.v1.kv_cache_interface import (
 )
 
 from vllm_torchtpu.compilation.decorators import tpu_compile
+from vllm_torchtpu.core.kv_cache_compat import (
+    KVCacheGroupEntry,
+    KVCacheLayerEntry,
+    get_mamba_num_prefill_checkpoint_blocks,
+    get_mamba_num_speculative_blocks,
+    group_max_num_blocks_per_req,
+    is_uniform_type_spec,
+)
 from vllm_torchtpu.layers.core.pcp_metadata import PcpMetadata
 from vllm_torchtpu.layers.core.sequence_layout import (
     DEFAULT_SEQUENCE_LAYOUT_DESCRIPTOR,
@@ -40,14 +48,6 @@ from vllm_torchtpu.layers.core.sequence_layout import (
     SequenceLayoutDescriptor,
     SequenceLayoutKind,
     is_pcp_streaming_attention_metadata,
-)
-from vllm_torchtpu.runner.kv_cache_compat import (
-    KVCacheGroupEntry,
-    KVCacheLayerEntry,
-    get_mamba_num_prefill_checkpoint_blocks,
-    get_mamba_num_speculative_blocks,
-    group_max_num_blocks_per_req,
-    is_uniform_type_spec,
 )
 
 

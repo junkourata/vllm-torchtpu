@@ -97,6 +97,7 @@ from vllm.v1.metrics.cache_hit_source import CacheHitSource
 from vllm.v1.outputs import KVConnectorOutput
 
 from vllm_torchtpu import envs as tpu_envs
+from vllm_torchtpu.core.kv_cache_compat import is_mamba_entry
 from vllm_torchtpu.distributed import utils as dist_utils
 from vllm_torchtpu.logger import init_logger
 from vllm_torchtpu.offload.metrics import (
@@ -112,7 +113,6 @@ from vllm_torchtpu.offload.raiden_store import (
     TPURaidenStoreOffloadingSpec,
     check_kv_leaves_registered,
 )
-from vllm_torchtpu.runner.kv_cache_compat import is_mamba_entry
 
 if TYPE_CHECKING:
     from vllm.distributed.kv_events import KVCacheEvent
