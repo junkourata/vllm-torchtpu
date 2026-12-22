@@ -266,7 +266,10 @@ def _no_forward_runner_output(kv_output: KVConnectorOutput) -> ModelRunnerOutput
     )
 
 
-@pytest.mark.parametrize(("mtp", "prefix"), [(False, 32), (True, 16)])
+# vLLM v0.35.0 removed full-block EAGLE dropping (get_reusable_prefix_length
+# reserves only num_hash_lookahead_tokens), so both mtp=False and mtp=True align
+# a 40-token prompt with BLOCK_SIZE=16 to prefix=32.
+@pytest.mark.parametrize(("mtp", "prefix"), [(False, 32), (True, 32)])
 def test_aligned_load_survives_tail_replay(
     shared_model_config, scheduler_cls, mtp, prefix
 ):

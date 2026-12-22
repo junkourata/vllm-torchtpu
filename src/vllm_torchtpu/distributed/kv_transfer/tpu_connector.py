@@ -53,10 +53,7 @@ from vllm.distributed.parallel_state import (
     get_tp_group,
 )
 from vllm.v1.core.sched.output import SchedulerOutput
-from vllm.v1.kv_cache_interface import (
-    KVCacheConfig,
-    get_mamba_prefill_checkpoint_position,
-)
+from vllm.v1.kv_cache_interface import KVCacheConfig, get_reusable_prefix_length
 from vllm.v1.request import RequestStatus
 
 from vllm_torchtpu.tracing.annotation import TraceAnnotation
@@ -1050,12 +1047,18 @@ class TPURaidenConnectorScheduler:
             or not self._destination_hash_block_size
         ):
             return fallback
-        keep = get_mamba_prefill_checkpoint_position(
-            request.num_prompt_tokens,
-            self._destination_hash_block_size,
-            self._destination_drop_eagle_block,
-            num_hash_lookahead_tokens=self._destination_lookahead,
-        )
+        if self._destination_drop_eagle_block:
+            keep = max(
+                (request.num_prompt_tokens // self._destination_hash_block_size - 1)
+                * self._destination_hash_block_size,
+                0,
+            )
+        else:
+            keep = get_reusable_prefix_length(
+                request.num_prompt_tokens,
+                num_hash_lookahead_tokens=self._destination_lookahead,
+                alignment_tokens=self._destination_hash_block_size,
+            )
         if not keep or any(
             item.mm_position.offset + item.mm_position.length > keep
             for item in request.mm_features

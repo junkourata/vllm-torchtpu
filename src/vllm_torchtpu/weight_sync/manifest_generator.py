@@ -658,14 +658,12 @@ def _validate_orig_to_new_renaming(
             with_legacy = {
                 k
                 for m in get_model_conversion_mapping(base_model, add_legacy=True)
-                if isinstance(m, WeightRenaming)
-                and (k := _renaming_key(m)) is not None
+                if isinstance(m, WeightRenaming) and (k := _renaming_key(m)) is not None
             }
             without_legacy = {
                 k
                 for m in get_model_conversion_mapping(base_model, add_legacy=False)
-                if isinstance(m, WeightRenaming)
-                and (k := _renaming_key(m)) is not None
+                if isinstance(m, WeightRenaming) and (k := _renaming_key(m)) is not None
             }
             allowed_legacy = with_legacy - without_legacy
         except Exception:

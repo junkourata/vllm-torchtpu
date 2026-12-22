@@ -65,6 +65,8 @@ from vllm.v1.core.single_type_kv_cache_manager import (
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
     HiddenStateCacheSpec,
+    KVCacheConfig,
+    KVCacheGroup,
     KVCacheLayerConfig,
     MambaSpec,
 )
@@ -2277,10 +2279,10 @@ def _hybrid_kv_specs(
 
 
 def _kv_cache_config_from_memory(
-    vllm_config: Any,
-    groups: list[Any],
+    vllm_config: VllmConfig,
+    groups: list[KVCacheGroup],
     available_memory: int,
-) -> Any:
+) -> KVCacheConfig:
     if not groups:
         return get_kv_cache_config_from_groups(vllm_config, groups, 1)
     probe = get_kv_cache_config_from_groups(vllm_config, groups, 1)
