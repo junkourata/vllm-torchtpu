@@ -2257,6 +2257,7 @@ def _hybrid_kv_specs(
             mamba_type="mamba2",
             page_size_padded=page_size_padded,
         ),
+        enable_prefix_caching=True,
         num_speculative_blocks=num_spec,
         num_prefill_checkpoint_blocks=num_prefill_ckpts,
     )

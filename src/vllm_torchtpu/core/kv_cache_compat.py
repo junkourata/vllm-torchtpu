@@ -168,7 +168,11 @@ class PolicyCarrierLike(Protocol):
 type KVCacheLayerEntry = KVCacheSpec | KVCacheLayerConfigLike
 type KVCacheGroupEntry = KVCacheGroupSpecLike | KVCacheGroupLike
 type KVCachePolicySubject = (
-    KVCacheLayerEntry | KVCacheGroupEntry | PolicyCarrierLike | SpecWrapperLike
+    KVCacheLayerEntry
+    | KVCacheGroupEntry
+    | PolicyCarrierLike
+    | SpecWrapperLike
+    | UniformTypeKVCacheSpecsLike
 )
 
 KVCacheLayerConfig: Any = None
@@ -448,6 +452,8 @@ def _representative_leaf_spec(entry_or_group: KVCachePolicySubject) -> KVCacheSp
     """Return one leaf `KVCacheSpec` from a group, layer config, or spec."""
     if _is_new_kv_cache_group(entry_or_group) or _is_group_with_spec(entry_or_group):
         return group_representative_spec(cast(KVCacheGroupEntry, entry_or_group))
+    if is_uniform_type_spec(entry_or_group):
+        return entry_or_group.first_spec
     return unwrap_layer_spec(cast(KVCacheLayerEntry, entry_or_group))
 
 

@@ -189,13 +189,14 @@ def _build_decode_scheduler(
             num_speculative_tokens=1,
             num_speculative_tokens_per_batch_size=None,
             uses_target_hidden_states=True,
-            disable_eagle_block_drop=False,
             max_num_new_slots_for_drafting=0,
             speculator_config=mock.Mock(
-                num_lookahead_tokens=1, num_prefill_lookahead_tokens=1
+                num_lookahead_tokens=1,
+                num_prefill_lookahead_tokens=1,
+                num_scheduled_spec_tokens=1,
+                num_hash_lookahead_tokens=0,
             ),
         )
-        vllm_config.speculative_config.use_eagle_block_drop.return_value = True
     attention = FullAttentionManager.layer_config(
         AttentionSpec(
             block_size=BLOCK_SIZE,
