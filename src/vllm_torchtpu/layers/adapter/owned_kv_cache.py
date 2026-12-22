@@ -17,7 +17,7 @@ from vllm.config import VllmConfig
 from vllm.model_executor.layers.attention_layer_base import AttentionLayerBase
 from vllm.v1.kv_cache_interface import KVCacheLayerConfig, KVCacheSpec
 
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     HAS_KV_CACHE_LAYER_CONFIG,
     KVCacheLayerEntry,
     is_layer_config,

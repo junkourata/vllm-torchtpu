@@ -120,7 +120,7 @@ from vllm.v1.metrics.cache_hit_source import CacheHitSource
 
 from vllm_torchtpu import envs, rope_in_graph_flag
 from vllm_torchtpu.block_major_pool import unified_block_major_enabled
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     FullAttentionSpec,
     KVCacheLayerEntry,
     SlidingWindowMLASpec,
@@ -131,10 +131,12 @@ from vllm_torchtpu.kv_cache_compat import (
     group_named_specs,
     group_representative_spec,
     group_total_page_size_bytes,
+    is_circular_buffer_entry,
     is_full_attention_entry,
     is_mamba_entry,
     is_sliding_window_entry,
     iter_leaf_entries,
+    iter_leaf_specs,
     unwrap_layer_spec,
 )
 from vllm_torchtpu.logger import init_logger
@@ -1883,12 +1885,10 @@ def multi_shapes_leaf_block_shape(
 
     Raises NotImplementedError for a leaf the per-array path cannot register.
     """
-    from vllm.v1.kv_cache_interface import CircularBufferSpec
-
     spec = unwrap_layer_spec(leaf)
-    if (is_sliding_window_entry(leaf) and _is_mla_family_leaf(leaf)) or isinstance(
-        spec, CircularBufferSpec
-    ):
+    if (
+        is_sliding_window_entry(leaf) and _is_mla_family_leaf(leaf)
+    ) or is_circular_buffer_entry(leaf):
         return None
     if isinstance(spec, MLAAttentionSpec):
         return (spec.num_states, spec.num_kv_heads, spec.head_size)
@@ -2047,18 +2047,23 @@ def resolve_attention_geometry(
             "TPURaidenOffloadingConnector: hybrid models require the unified "
             "block pool (TPU_VLLM_ENABLE_UNIFIED_BLOCK_POOL=1)"
         )
-        attn_specs = [
-            rep
-            for g in groups
-            if isinstance(rep := group_representative_spec(g), AttentionSpec)
-        ]
-        assert attn_specs, (
+        attn_leaves: list[AttentionSpec] = []
+        for g in groups:
+            leaves = iter_leaf_specs(g)
+            if any(isinstance(leaf, AttentionSpec) for leaf in leaves):
+                for leaf in leaves:
+                    assert isinstance(leaf, AttentionSpec), (
+                        "TPURaidenOffloadingConnector: attention group contains "
+                        f"non-attention leaf {type(leaf).__name__}"
+                    )
+                    attn_leaves.append(leaf)
+        assert attn_leaves, (
             "TPURaidenOffloadingConnector: hybrid model has no attention KV group"
         )
-        spec0 = attn_specs[0]
+        spec0 = attn_leaves[0]
         assert all(
             _attention_geometry_key(s) == _attention_geometry_key(spec0)
-            for s in attn_specs
+            for s in attn_leaves
         ), "TPURaidenOffloadingConnector: attention groups disagree on geometry"
         # Ensure all groups share the unified pool's padded page size.
         assert all(

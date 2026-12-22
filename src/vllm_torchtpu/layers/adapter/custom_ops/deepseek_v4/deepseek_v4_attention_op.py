@@ -27,6 +27,11 @@ from vllm.v1.attention.backends.mla.sparse_swa import (
 )
 from vllm.v1.kv_cache_interface import KVCacheLayerConfig, KVCacheSpec
 
+from vllm_torchtpu.core.kv_cache_compat import (
+    KVCacheLayerEntry,
+    make_sliding_window_mla_entry,
+    unwrap_layer_spec,
+)
 from vllm_torchtpu.kernels.deepseek_v4.core_attention.mla import (
     mla_ragged_paged_attention,
 )
@@ -35,11 +40,6 @@ from vllm_torchtpu.kernels.deepseek_v4.core_attention.mla_swa import (
 )
 from vllm_torchtpu.kernels.deepseek_v4.core_attention.sparse_mla import (
     sparse_ragged_paged_attention,
-)
-from vllm_torchtpu.kv_cache_compat import (
-    KVCacheLayerEntry,
-    make_sliding_window_mla_entry,
-    unwrap_layer_spec,
 )
 from vllm_torchtpu.logger import init_logger
 from vllm_torchtpu.utils import align_to

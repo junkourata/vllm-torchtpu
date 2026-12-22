@@ -32,6 +32,7 @@ from vllm.v1.kv_cache_interface import (
 )
 
 from vllm_torchtpu import envs
+from vllm_torchtpu.core.kv_cache_compat import make_mla_entry
 from vllm_torchtpu.kernels.deepseek_v4.compress_and_store import (
     config as compressor_config,
 )
@@ -44,7 +45,6 @@ from vllm_torchtpu.kernels.deepseek_v4.streamindex_topk import (
 from vllm_torchtpu.kernels.deepseek_v4.streamindex_topk import (
     config as streamidx_config,
 )
-from vllm_torchtpu.kv_cache_compat import make_mla_entry
 from vllm_torchtpu.layers.adapter.custom_ops.deepseek_v4.deepseek_v4_compressor import (
     VllmDeepseekCompressor,
 )

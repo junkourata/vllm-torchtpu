@@ -57,11 +57,11 @@ from vllm.v1.kv_cache_interface import (
     MambaSpec,
 )
 
+from vllm_torchtpu.core.kv_cache_compat import group_spec_for_builder
 from vllm_torchtpu.distributed.kv_transfer.tpu_connector_stats import (
     TpuKVConnectorStats,
 )
 from vllm_torchtpu.kernels.mla import dispatch as mla_dispatch
-from vllm_torchtpu.kv_cache_compat import group_spec_for_builder
 from vllm_torchtpu.layers.adapter.attention import (
     PallasAttentionBackend,
     PallasMLAttentionBackend,

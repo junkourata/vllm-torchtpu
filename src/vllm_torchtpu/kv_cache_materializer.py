@@ -27,7 +27,7 @@ from vllm.v1.kv_cache_interface import (
 from vllm.v1.worker.utils import AttentionGroup
 
 from vllm_torchtpu.block_major_pool import BlockMajorPoolLayout
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     group_block_size,
     group_layer_page_size_bytes,
     group_representative_spec,

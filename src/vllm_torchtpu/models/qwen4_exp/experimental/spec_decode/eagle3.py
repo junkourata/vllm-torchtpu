@@ -37,7 +37,7 @@ from vllm.model_executor.model_loader import get_model_loader
 
 from vllm_torchtpu.compilation import decorators
 from vllm_torchtpu.compilation.decorators import tpu_compile
-from vllm_torchtpu.kv_cache_compat import is_full_attention_entry
+from vllm_torchtpu.core.kv_cache_compat import is_full_attention_entry
 from vllm_torchtpu.layers.adapter import token_padding
 from vllm_torchtpu.layers.adapter.pipelined_fused_moe import (
     fixed_moe_collection_chunks,

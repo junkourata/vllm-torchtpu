@@ -45,6 +45,7 @@ from vllm.models.deepseek_v4.attention import (
 from vllm.models.deepseek_v4.compressor import CompressorStateCache
 from vllm.v1.attention.backend import AttentionLayer, AttentionType
 from vllm.v1.attention.backends.mla.sparse_swa import DeepseekV4SWACache
+from vllm.v1.core.kv_cache_planning import get_kv_cache_groups
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheConfig,
@@ -66,12 +67,7 @@ from vllm_torchtpu.block_major_pool import (
     BlockMajorPoolLayout,
     unified_block_major_enabled,
 )
-from vllm_torchtpu.core.runner_slot_mamba import (
-    check_runner_slot_groups,
-    maybe_runner_slot_mamba_spec,
-)
-from vllm_torchtpu.kernels.mla import dispatch as mla_dispatch
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     KVCacheLayerEntry,
     get_layer_kv_cache_entry,
     get_runner_kv_cache_entries,
@@ -80,6 +76,7 @@ from vllm_torchtpu.kv_cache_compat import (
     group_representative_spec,
     group_spec_for_builder,
     is_full_attention_entry,
+    iter_leaf_specs,
     make_full_attention_entry,
     make_mla_entry,
     make_sliding_window_entry,
@@ -87,9 +84,11 @@ from vllm_torchtpu.kv_cache_compat import (
     replace_layer_spec,
     unwrap_layer_spec,
 )
-from vllm_torchtpu.kv_cache_compat import (
-    plan_kv_cache_groups as get_kv_cache_groups,
+from vllm_torchtpu.core.runner_slot_mamba import (
+    check_runner_slot_groups,
+    maybe_runner_slot_mamba_spec,
 )
+from vllm_torchtpu.kernels.mla import dispatch as mla_dispatch
 from vllm_torchtpu.kv_cache_materializer import (
     LayerKVCache,
     build_kernel_block_size_by_group_id,
@@ -516,7 +515,7 @@ class KVCacheManager:
                     )
             elif is_cache_for_ds_v41(attn_module):
                 ds_v41_layers.add(layer_name)
-                spec = attn_module.get_kv_cache_spec(self.runner.vllm_config)
+                spec = get_layer_kv_cache_entry(attn_module, self.runner.vllm_config)
                 if spec is not None:
                     kv_cache_spec[layer_name] = spec
             # DSv4's attention, SWA, compressor and indexer caches all build
@@ -933,20 +932,17 @@ class KVCacheManager:
         # Layouts that cannot share a packed pool need separate native arrays;
         # identical geometries can still share an array across
         # groups because each block ID belongs to only one group at a time.
-        groups = get_kv_cache_groups(self.runner.vllm_config, kv_cache_specs.copy())
+        groups = get_kv_cache_groups(
+            self.runner.vllm_config, cast(Any, kv_cache_specs.copy())
+        )
         if len(groups) <= 1:
             return kv_cache_specs
         native_pages = {}
         for group in groups:
-            spec = group_representative_spec(group)
-            assert isinstance(spec, AttentionSpec), (
-                "Pure-attention HMA groups must have one attention spec",
-                spec,
-            )
-            backend = (
-                PallasMLAttentionBackend
-                if isinstance(spec, MLAAttentionSpec)
-                else backend_cls
+            leaves = iter_leaf_specs(group)
+            assert leaves and all(isinstance(leaf, AttentionSpec) for leaf in leaves), (
+                "Pure-attention HMA groups must contain only attention specs",
+                leaves,
             )
             owned = {
                 owned_block_shapes[n]
@@ -962,20 +958,27 @@ class KVCacheManager:
                     f"must own the same shape; group {group.layer_names} has "
                     f"owned shapes {sorted(owned)}"
                 )
-            shape = (
-                next(iter(owned))
-                if owned
-                else tuple(
-                    backend.get_kv_cache_shape(
-                        1,
-                        spec.block_size,
-                        spec.num_kv_heads,
-                        spec.head_size,
-                        spec.dtype,
+            for leaf in leaves:
+                assert isinstance(leaf, AttentionSpec)
+                backend = (
+                    PallasMLAttentionBackend
+                    if isinstance(leaf, MLAAttentionSpec)
+                    else backend_cls
+                )
+                shape = (
+                    next(iter(owned))
+                    if owned
+                    else tuple(
+                        backend.get_kv_cache_shape(
+                            1,
+                            leaf.block_size,
+                            leaf.num_kv_heads,
+                            leaf.head_size,
+                            leaf.dtype,
+                        )
                     )
                 )
-            )
-            native_pages[shape, spec.dtype] = math.prod(shape) * spec.dtype.itemsize
+                native_pages[shape, leaf.dtype] = math.prod(shape) * leaf.dtype.itemsize
         if len(native_pages) <= 1:
             return kv_cache_specs
         # Each layer position can contain at most one array of each native
@@ -1408,7 +1411,7 @@ class KVCacheManager:
         # `get_kv_cache_groups` copies the entries: vLLM's planner mutates its
         # input dict in-place when `disable_hybrid_kv_cache_manager=True`.
         num_mamba_groups = len(
-            get_kv_cache_groups(self.runner.vllm_config, mamba_entries)
+            get_kv_cache_groups(self.runner.vllm_config, cast(Any, dict(mamba_entries)))
         )
         unpadded_page_sizes = [
             int(spec.real_page_size_bytes) for spec in mamba_specs.values()

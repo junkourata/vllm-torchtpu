@@ -327,3 +327,68 @@ def test_geometry_on_worker_and_scheduler_config(layout):
             MagicMock(), scheduler
         )
     assert worker_geometry == scheduler_geometry == _EXPECTED_GEOMETRY[layout]
+
+
+def test_resolve_attention_geometry_rejects_heterogeneous_hybrid_attention_group():
+    """Multi-group hybrid resolution must check every attention leaf in every
+    group, not only each group's representative spec."""
+    from vllm.v1.core.single_type_kv_cache_manager import (
+        FullAttentionManager,
+        MambaManager,
+    )
+    from vllm.v1.kv_cache_interface import (
+        AttentionSpec,
+        KVCacheConfig,
+        KVCacheGroup,
+        MambaSpec,
+    )
+
+    spec_a = AttentionSpec(
+        block_size=16, num_kv_heads=2, head_size=64, dtype=torch.bfloat16
+    )
+    spec_b = AttentionSpec(
+        block_size=16, num_kv_heads=2, head_size=128, dtype=torch.bfloat16
+    )
+    page_bytes = max(spec_a.page_size_bytes, spec_b.page_size_bytes)
+    lc_a = FullAttentionManager.layer_config(
+        AttentionSpec(
+            block_size=16,
+            num_kv_heads=2,
+            head_size=64,
+            dtype=torch.bfloat16,
+            page_size_padded=page_bytes,
+        )
+    )
+    lc_b = FullAttentionManager.layer_config(
+        AttentionSpec(
+            block_size=16,
+            num_kv_heads=2,
+            head_size=128,
+            dtype=torch.bfloat16,
+            page_size_padded=page_bytes,
+        )
+    )
+    lc_mamba = MambaManager.layer_config(
+        MambaSpec(
+            block_size=16,
+            shapes=((2, 8),),
+            dtypes=(torch.bfloat16,),
+            page_size_padded=page_bytes,
+        )
+    )
+    cfg = KVCacheConfig(
+        num_blocks=4,
+        kv_cache_tensors=[],
+        kv_cache_groups=[
+            KVCacheGroup.from_layers({"attn.0": lc_a, "attn.1": lc_b}),
+            KVCacheGroup.from_layers({"mamba.0": lc_mamba}),
+        ],
+    )
+    with (
+        patch(
+            "vllm_torchtpu.platforms.tpu_block_size_utils.unified_kv_layout_enabled",
+            return_value=True,
+        ),
+        pytest.raises(AssertionError, match="disagree on geometry"),
+    ):
+        raiden_store.resolve_attention_geometry(SimpleNamespace(), cfg)

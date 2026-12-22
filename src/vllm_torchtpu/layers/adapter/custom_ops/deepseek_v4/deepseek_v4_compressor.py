@@ -27,18 +27,18 @@ from vllm.models.deepseek_v4 import compressor as dsv4_compressor
 from vllm.models.deepseek_v4.compressor import CompressorStateCache, DeepseekCompressor
 from vllm.v1.kv_cache_interface import KVCacheLayerConfig, KVCacheSpec
 
-from vllm_torchtpu.kernels.deepseek_v4.compress_and_store import (
-    config as compressor_config,
-)
-from vllm_torchtpu.kernels.deepseek_v4.compress_and_store.compressor_v1 import (
-    compressor_forward,
-)
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     HAS_KV_CACHE_LAYER_CONFIG,
     KVCacheLayerEntry,
     SlidingWindowMLASpec,
     make_sliding_window_mla_entry,
     unwrap_layer_spec,
+)
+from vllm_torchtpu.kernels.deepseek_v4.compress_and_store import (
+    config as compressor_config,
+)
+from vllm_torchtpu.kernels.deepseek_v4.compress_and_store.compressor_v1 import (
+    compressor_forward,
 )
 from vllm_torchtpu.logger import init_logger
 from vllm_torchtpu.models.vllm.vllm_model_wrapper_context import (

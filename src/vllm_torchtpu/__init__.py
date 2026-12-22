@@ -885,7 +885,7 @@ def _patch_vllm_offloading_config_build() -> None:
         config as offloading_config_module,
     )
 
-    from vllm_torchtpu.kv_cache_compat import (
+    from vllm_torchtpu.core.kv_cache_compat import (
         HAS_KV_CACHE_LAYER_CONFIG,
         group_representative_spec,
     )
@@ -1086,7 +1086,7 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
         MambaSpec,
     )
 
-    from vllm_torchtpu.kv_cache_compat import (
+    from vllm_torchtpu.core.kv_cache_compat import (
         HAS_KV_CACHE_LAYER_CONFIG,
         FullAttentionSpec,
         is_uniform_type_spec,
@@ -1111,6 +1111,10 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
 
         FullAttentionSpec.max_memory_usage_bytes = full_attention_max_memory_usage_bytes
     elif not FullAttentionManager.__dict__.get("_tpu_pcp_max_alloc_patched", False):
+        # TODO(https://github.com/vllm-project/vllm-torchtpu/pull/4664): Track
+        # upstream PCP sharding support in FullAttentionManager and remove this
+        # patch once FullAttentionManager.max_allocated_blocks_per_request
+        # accounts for prefill_context_parallel_size.
         original_max_alloc = FullAttentionManager.max_allocated_blocks_per_request
 
         @classmethod
@@ -1122,14 +1126,6 @@ def _patch_vllm_hybrid_pcp_block_sizes() -> None:
             dcp_size = parallel.decode_context_parallel_size
             if pcp_size > 1 and dcp_size <= 1:
                 max_model_len = vllm_config.model_config.max_model_len
-                max_blocks = cls.max_admission_blocks(
-                    config,
-                    block_size,
-                    max_in_flight_tokens=vllm_config.max_in_flight_tokens,
-                    max_model_len=max_model_len,
-                )
-                if max_blocks is not None:
-                    return max_blocks
                 return cdiv(max_model_len, block_size * pcp_size)
             return original_max_alloc.__func__(
                 cls, config, block_size, dcp_sharded, vllm_config
@@ -1463,7 +1459,7 @@ def _dcp_fine_prefix_match_unit(kv_cache_config, vllm_config) -> int | None:
     """
     from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
 
-    from vllm_torchtpu.kv_cache_compat import (
+    from vllm_torchtpu.core.kv_cache_compat import (
         HAS_KV_CACHE_LAYER_CONFIG,
         get_manager_cls,
         iter_leaf_specs,
@@ -1534,7 +1530,7 @@ def _patch_vllm_dcp_fine_prefix_hits() -> None:
 
     from vllm.v1.core import kv_cache_coordinator, kv_cache_utils
 
-    from vllm_torchtpu.kv_cache_compat import HAS_KV_CACHE_LAYER_CONFIG
+    from vllm_torchtpu.core.kv_cache_compat import HAS_KV_CACHE_LAYER_CONFIG
 
     # (1) Block-size resolution. Wrap whatever is installed (the hybrid PCP
     # wrapper runs first in the registry) and republish the direct-name

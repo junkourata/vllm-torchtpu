@@ -32,7 +32,7 @@ from vllm.v1.core.single_type_kv_cache_manager import (
 )
 from vllm.v1.worker.utils import AttentionGroup
 
-from vllm_torchtpu.kv_cache_compat import group_spec_for_builder
+from vllm_torchtpu.core.kv_cache_compat import group_spec_for_builder
 from vllm_torchtpu.kv_cache_materializer import (
     LayerKVCache,
     materialize_kv_cache_tensors,

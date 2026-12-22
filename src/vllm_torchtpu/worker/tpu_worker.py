@@ -57,10 +57,10 @@ from vllm.v1.worker.worker_base import CompilationTimes, WorkerBase
 
 from vllm_torchtpu import additional_config_flags, envs, profiler_trace, utils
 from vllm_torchtpu.compilation import compile_options, helper_cache
+from vllm_torchtpu.core.kv_cache_compat import get_runner_kv_cache_entries
 from vllm_torchtpu.distributed.pcp_rank_order import pcp_topology_order
 from vllm_torchtpu.distributed.pp_slices import init_slice, pipeline_slices
 from vllm_torchtpu.distributed.tpu_mp_multihost import rendezvous_store
-from vllm_torchtpu.kv_cache_compat import get_runner_kv_cache_entries
 from vllm_torchtpu.layers.adapter.attention import TPU_STR_DTYPE_TO_TORCH_DTYPE
 from vllm_torchtpu.logger import init_logger
 from vllm_torchtpu.runner.tpu_pooling import compute_pooling_kv_cache_cap_bytes

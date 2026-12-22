@@ -14,12 +14,14 @@
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from typing import Any, cast
 
 import torch
 from vllm.config import VllmConfig, set_current_vllm_config
 from vllm.model_executor.layers.attention import Attention
 from vllm.model_executor.layers.attention_layer_base import AttentionLayerBase
 from vllm.v1.attention.backend import AttentionType, MultipleOf
+from vllm.v1.core.kv_cache_planning import unify_kv_cache_spec_page_size
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheSpec,
@@ -29,17 +31,16 @@ from vllm.v1.kv_cache_interface import (
 from vllm.v1.kv_cache_layout import KVCacheLayout as VllmKVCacheLayout
 
 from vllm_torchtpu import envs
-from vllm_torchtpu.gdn_pool_layout import pooled_gdn_state_dtypes
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     KVCacheLayerEntry,
     can_layers_share_block_table,
     is_sliding_window_entry,
     make_full_attention_entry,
     make_sliding_window_entry,
     replace_layer_spec,
-    unify_layer_entry_page_sizes,
     unwrap_layer_spec,
 )
+from vllm_torchtpu.gdn_pool_layout import pooled_gdn_state_dtypes
 from vllm_torchtpu.kv_cache_materializer import (
     can_share_attention_cache,
     compresses_rows,
@@ -165,7 +166,7 @@ def packed_attention_block_sizes(
     named: dict[str, KVCacheLayerEntry] = {str(i): s for i, s in enumerate(specs)}
     if can_layers_share_block_table(named):
         return None
-    unified = unify_layer_entry_page_sizes(named)
+    unified = unify_kv_cache_spec_page_size(cast(Any, named))
     block_sizes: dict[int, int] = {}
     unified_specs: list[KVCacheSpec] = []
     for original_entry, unified_entry in zip(specs, unified.values()):

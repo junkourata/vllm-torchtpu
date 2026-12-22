@@ -38,6 +38,10 @@ from vllm_torchtpu.block_major_pool import (
     kernel_view,
     unified_block_major_enabled,
 )
+from vllm_torchtpu.core.kv_cache_compat import (
+    replace_layer_spec,
+    unwrap_layer_spec,
+)
 from vllm_torchtpu.distributed.pcp import (
     get_or_create_pcp_mesh,
     get_pcp_rank,
@@ -48,11 +52,6 @@ from vllm_torchtpu.kernels.experimental.gdn_pcp_fused import projection_scale
 from vllm_torchtpu.kernels.gdn.head_geometry import (
     GdnHeadGeometry,
     derive_gdn_head_geometry,
-)
-from vllm_torchtpu.kv_cache_compat import (
-    replace_layer_manager_params,
-    replace_layer_spec,
-    unwrap_layer_spec,
 )
 from vllm_torchtpu.layers.adapter.custom_ops.mamba_op_utils import (
     extract_mamba_step_metadata,
@@ -524,10 +523,12 @@ class VllmGatedDeltaNetAttention(QwenGatedDeltaNetAttention, BlockMajorPoolBinda
         if prefill_checkpoint_enabled(vllm_config):
             return cast(
                 KVCacheLayerConfig,
-                replace_layer_manager_params(
-                    config,
-                    num_prefill_checkpoint_blocks=1,
-                    prefill_checkpoint_alignment=1,
+                dataclasses.replace(
+                    cast(Any, config),
+                    manager_config=config.manager_config.replace_params(
+                        num_prefill_checkpoint_blocks=1,
+                        prefill_checkpoint_alignment=1,
+                    ),
                 ),
             )
         return cast(KVCacheLayerConfig, config)

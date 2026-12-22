@@ -33,7 +33,7 @@ from vllm.models.deepseek_v4 import attention as dsv4_attention
 from vllm.v1.kv_cache_interface import KVCacheLayerConfig, MLAAttentionSpec
 from vllm.v1.kv_cache_layout import KVCacheLayout
 
-from vllm_torchtpu.kv_cache_compat import make_mla_entry
+from vllm_torchtpu.core.kv_cache_compat import wrap_full_attention_entry
 from vllm_torchtpu.layers.adapter.attention import PallasAttentionBackend
 
 if TYPE_CHECKING:
@@ -281,17 +281,7 @@ class VllmDeepseekV4MLAAttention(
         spec = self.get_kv_cache_spec(vllm_config)
         if spec is None:
             return None
-        return cast(
-            KVCacheLayerConfig,
-            make_mla_entry(
-                block_size=spec.block_size,
-                num_kv_heads=spec.num_kv_heads,
-                head_size=spec.head_size,
-                dtype=spec.dtype,
-                tokens_per_state=spec.tokens_per_state,
-                alignment=None,
-            ),
-        )
+        return cast(KVCacheLayerConfig, wrap_full_attention_entry(spec))
 
     @property
     def attn_op(self):

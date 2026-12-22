@@ -47,9 +47,10 @@ natively, so the reference's engine-core patch of the vLLM 0.32 scheduler
 the served config leaves off) is not copied.
 """
 
+from dataclasses import replace
+
 import torch
 
-from vllm_torchtpu.kv_cache_compat import replace_layer_manager_params
 from vllm_torchtpu.logger import init_logger
 
 from . import plan
@@ -132,10 +133,12 @@ def with_prefill_checkpoint(config):
     checkpoint offset is always a whole number of units. That makes it a
     multiple of every GDN prefill tile (at most 256 rows).
     """
-    return replace_layer_manager_params(
+    return replace(
         config,
-        num_prefill_checkpoint_blocks=1,
-        prefill_checkpoint_alignment=fold_unit(config.spec.block_size),
+        manager_config=config.manager_config.replace_params(
+            num_prefill_checkpoint_blocks=1,
+            prefill_checkpoint_alignment=fold_unit(config.spec.block_size),
+        ),
     )
 
 

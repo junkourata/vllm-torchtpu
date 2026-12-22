@@ -65,7 +65,7 @@ from vllm.v1.core.single_type_kv_cache_manager import MambaManager
 from vllm.v1.kv_cache_interface import KVCacheConfig, MambaSpec, ManagerConfig
 
 from vllm_torchtpu import envs
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     HAS_KV_CACHE_LAYER_CONFIG,
     KVCacheGroupEntry,
     KVCacheLayerEntry,

@@ -30,8 +30,8 @@ from vllm.v1.kv_cache_interface import (
 )
 from vllm.v1.worker.utils import AttentionGroup
 
+from vllm_torchtpu.core.kv_cache_compat import group_spec_for_builder
 from vllm_torchtpu.distributed.kv_transfer.raiden import pool_manifest as rpm
-from vllm_torchtpu.kv_cache_compat import group_spec_for_builder
 from vllm_torchtpu.kv_cache_materializer import (
     _pool_attention_geometry,
     format_kv_cache_layout_summary,
@@ -752,3 +752,29 @@ def test_raiden_geometry_rejects_a_row_compressing_spec():
     )
     with pytest.raises(NotImplementedError, match="tokens_per_state"):
         resolve_attention_geometry(SimpleNamespace(), cfg)
+
+
+def test_direct_attention_allocation_rejects_mixed_attention_group():
+    """A group holding two distinct attention specs must not take the direct
+    allocation path."""
+    from vllm_torchtpu.kv_cache_materializer import (
+        _can_allocate_attention_cache_directly,
+    )
+
+    spec_a = FullAttentionManager.layer_config(
+        AttentionSpec(
+            block_size=16, num_kv_heads=2, head_size=64, dtype=torch.bfloat16
+        )
+    )
+    spec_b = FullAttentionManager.layer_config(
+        AttentionSpec(
+            block_size=16, num_kv_heads=2, head_size=128, dtype=torch.bfloat16
+        )
+    )
+    mixed_group = KVCacheGroup.from_layers({"layer.0": spec_a, "layer.1": spec_b})
+    cfg = KVCacheConfig(
+        num_blocks=4,
+        kv_cache_tensors=[],
+        kv_cache_groups=[mixed_group],
+    )
+    assert _can_allocate_attention_cache_directly(cfg) is False

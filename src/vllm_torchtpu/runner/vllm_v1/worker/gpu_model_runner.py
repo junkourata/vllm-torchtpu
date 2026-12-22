@@ -104,7 +104,7 @@ from vllm.v1.worker.utils import (
     sanity_check_mm_encoder_outputs,
 )
 
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     group_block_size,
     group_max_num_blocks_per_req,
     group_spec_kind,

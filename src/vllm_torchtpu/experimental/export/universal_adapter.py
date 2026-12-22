@@ -28,6 +28,12 @@ import torch
 import torch.nn as nn
 
 from vllm_torchtpu import rope_in_graph, rope_patch
+from vllm_torchtpu.core.kv_cache_compat import (
+    get_layer_kv_cache_entry,
+    get_sliding_window,
+    is_full_attention_entry,
+    is_sliding_window_entry,
+)
 from vllm_torchtpu.experimental.export import (
     api,
     draft_model,
@@ -37,12 +43,6 @@ from vllm_torchtpu.experimental.export import (
     weight_mapper,
 )
 from vllm_torchtpu.experimental.export.trace import trace
-from vllm_torchtpu.kv_cache_compat import (
-    get_layer_kv_cache_entry,
-    get_sliding_window,
-    is_full_attention_entry,
-    is_sliding_window_entry,
-)
 from vllm_torchtpu.layers.adapter.gate_linear import BF16X3_WEIGHT_BUFFER
 from vllm_torchtpu.layers.core.attention_metadata import AttentionMetadata
 

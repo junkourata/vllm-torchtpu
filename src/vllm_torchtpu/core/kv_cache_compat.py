@@ -11,17 +11,9 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Dual-API helpers for vLLM KV cache specs across v0.34.0 and RFC #42449 part 2.
+"""Dual-API KV cache helpers across vLLM v0.34.0 and RFC #42449 part 2.
 
-Before vLLM PR #61452 (RFC #42449 part 2), allocation policy lived on
-`KVCacheSpec` subclasses (`FullAttentionSpec`, `SlidingWindowSpec`,
-`SlidingWindowMLASpec`, `EncoderOnlyAttentionSpec`), `KVCacheGroupSpec` held a
-single `kv_cache_spec` (or a `UniformTypeKVCacheSpecs` wrapper), and
-`KVCacheSpecRegistry` mapped spec classes to managers.
-
-After RFC #42449 part 2, allocation policy lives in `ManagerConfig`, each layer
-returns `KVCacheLayerConfig(manager_config, spec)`, and `KVCacheGroup` holds
-per-layer `kv_cache_specs: dict[str, KVCacheSpec]` alongside `manager_config`.
+Remove once callers migrate directly to vLLM's RFC #42449 part 2 layer-config API.
 """
 
 from __future__ import annotations
@@ -84,14 +76,6 @@ class KVCacheLayerConfigLike(Protocol):
 
     @property
     def manager_cls(self) -> type[SingleTypeKVCacheManager]: ...
-
-
-@runtime_checkable
-class _HasSlidingWindow(Protocol):
-    """Duck-typed spec fake exposing a `sliding_window` attribute."""
-
-    @property
-    def sliding_window(self) -> int | None: ...
 
 
 @runtime_checkable
@@ -196,6 +180,7 @@ FullAttentionSpec: Any = None
 SlidingWindowSpec: Any = None
 SlidingWindowMLASpec: Any = None
 ChunkedLocalAttentionSpec: Any = None
+CircularBufferSpec: Any = None
 EncoderOnlyAttentionSpec: Any = None
 KVCacheSpecRegistry: Any = None
 _GroupOffloadConfig: Any = None
@@ -212,6 +197,7 @@ if HAS_KV_CACHE_LAYER_CONFIG:
 else:
     from vllm.v1.kv_cache_interface import (
         ChunkedLocalAttentionSpec,
+        CircularBufferSpec,
         EncoderOnlyAttentionSpec,
         FullAttentionSpec,
         KVCacheGroupSpec,
@@ -225,14 +211,9 @@ if HAS_KV_CACHE_SPEC_REGISTRY:
 
 
 def _composite_spec_map(spec: object) -> Mapping[str, KVCacheSpec] | None:
-    """Return nested per-layer specs for uniform wrappers or test mocks."""
+    """Return nested per-layer specs for legacy `UniformTypeKVCacheSpecs`."""
     if is_uniform_type_spec(spec):
         return spec.kv_cache_specs
-    if isinstance(spec, KVCacheSpec):
-        return None
-    spec_dict = vars(spec) if hasattr(spec, "__dict__") else None
-    if spec_dict is not None and isinstance(spec_dict.get("kv_cache_specs"), Mapping):
-        return spec_dict["kv_cache_specs"]
     return None
 
 
@@ -302,15 +283,6 @@ def replace_layer_manager_cls[T: KVCacheLayerConfigLike](
             ),
         ),
     )
-
-
-def replace_layer_manager_params[T: KVCacheLayerConfigLike](
-    entry: T, **changes: Any
-) -> T:
-    """Return `entry` with fields updated on its `ManagerConfig.params`."""
-    params = replace(cast(Any, entry.manager_config.params), **changes)
-    manager_config = replace(cast(Any, entry.manager_config), params=params)
-    return cast(T, replace(cast(Any, entry), manager_config=manager_config))
 
 
 def mark_entry_as_draft[T: KVCacheLayerEntry](entry: T) -> T:
@@ -535,6 +507,17 @@ def is_mamba_entry(entry_or_group: KVCachePolicySubject) -> bool:
     return bool(leaves) and isinstance(leaves[0], MambaSpec)
 
 
+def is_circular_buffer_entry(entry_or_group: KVCachePolicySubject) -> bool:
+    """Return True if `entry_or_group` uses circular-buffer ring allocation."""
+    if _is_policy_carrier(entry_or_group):
+        return issubclass(
+            entry_or_group.manager_cls, _managers_v2.CircularBufferManager
+        )
+    if CircularBufferSpec is None:
+        return False
+    return isinstance(_representative_leaf_spec(entry_or_group), CircularBufferSpec)
+
+
 def get_sliding_window(entry_or_group: KVCachePolicySubject) -> int | None:
     """Return the sliding window size for a group, layer config, or spec."""
     params = _manager_params(entry_or_group)
@@ -551,8 +534,6 @@ def get_sliding_window(entry_or_group: KVCachePolicySubject) -> int | None:
     if FullAttentionSpec is not None and isinstance(leaf, FullAttentionSpec):
         window = cast(Any, leaf).sliding_window
         return int(window) if window is not None else None
-    if not isinstance(leaf, KVCacheSpec) and isinstance(leaf, _HasSlidingWindow):
-        return int(leaf.sliding_window) if leaf.sliding_window is not None else None
     return None
 
 
@@ -632,6 +613,17 @@ def group_max_num_blocks_per_req(
     )
     if _is_new_kv_cache_group(group_or_spec):
         return int(group_or_spec.max_num_blocks_per_req(vllm_config, resolved_max_len))
+    if is_layer_config(group_or_spec):
+        spec = group_or_spec.spec
+        return int(
+            cast(Any, group_or_spec.manager_cls).max_num_blocks_per_req(
+                group_or_spec.manager_config,
+                spec.block_size,
+                spec.dcp_sharded,
+                vllm_config,
+                resolved_max_len,
+            )
+        )
     if _is_group_with_spec(group_or_spec):
         return int(
             cast(Any, group_or_spec.kv_cache_spec).max_num_blocks_per_req(
@@ -687,27 +679,6 @@ def can_layers_share_block_table(
     return bool(UniformTypeKVCacheSpecs.is_uniform_type(cast(Any, dict(named_entries))))
 
 
-def unify_layer_entry_page_sizes[T: KVCacheLayerEntry](
-    named_entries: Mapping[str, T],
-) -> dict[str, T]:
-    """Unify page sizes across layer entries via vLLM's KV cache planner."""
-    return cast(
-        dict[str, T],
-        _kv_planning.unify_kv_cache_spec_page_size(cast(Any, dict(named_entries))),
-    )
-
-
-def plan_kv_cache_groups(
-    vllm_config: VllmConfig,
-    named_entries: Mapping[str, KVCacheLayerEntry],
-) -> list[KVCacheGroupEntry]:
-    """Group per-layer KV cache entries via vLLM's KV cache planner."""
-    return cast(
-        list[KVCacheGroupEntry],
-        _kv_planning.get_kv_cache_groups(vllm_config, cast(Any, dict(named_entries))),
-    )
-
-
 def make_full_attention_entry(
     *,
     block_size: int,
@@ -750,12 +721,25 @@ def _sliding_window_manager_params(
     supported = {
         f.name for f in dataclass_fields(_managers_v2.SlidingWindowManager.Params)
     }
+    defaults: dict[str, Any] = {
+        "extra_retained_tokens": 0,
+        "bounded_replay": False,
+        "rebuilt_by_replay": False,
+    }
     candidates = {
         "sliding_window": sliding_window,
         "extra_retained_tokens": extra_retained_tokens,
         "bounded_replay": bounded_replay,
         "rebuilt_by_replay": rebuilt_by_replay,
     }
+    unsupported = [
+        k for k, v in candidates.items() if k not in supported and v != defaults.get(k)
+    ]
+    if unsupported:
+        raise TypeError(
+            "Installed SlidingWindowManager.Params does not support non-default "
+            f"parameters: {unsupported}"
+        )
     return {k: v for k, v in candidates.items() if k in supported}
 
 
@@ -870,77 +854,31 @@ def make_sliding_window_mla_entry(
     )
 
 
-def make_kv_cache_group(
-    layer_names: list[str],
-    entry_or_specs: KVCacheLayerEntry | Mapping[str, KVCacheLayerEntry],
+def make_circular_buffer_entry(
+    *,
+    block_size: int,
+    num_kv_heads: int,
+    head_size: int,
+    dtype: torch.dtype,
     **kwargs: Any,
-) -> KVCacheGroupEntry:
-    """Construct a `KVCacheGroup` (new API) or `KVCacheGroupSpec` (old API)."""
+) -> KVCacheLayerEntry:
+    """Build a circular-buffer `KVCacheLayerConfig` or `CircularBufferSpec`."""
     if HAS_KV_CACHE_LAYER_CONFIG:
-        assert KVCacheGroup is not None
-        if isinstance(entry_or_specs, Mapping):
-            first = next(iter(entry_or_specs.values()))
-            if is_layer_config(first):
-                return KVCacheGroup.from_layers(
-                    cast(Any, dict(entry_or_specs)), **kwargs
-                )
-            first_spec = unwrap_layer_spec(first)
-            manager_config = kwargs.pop(
-                "manager_config",
-                ManagerConfig(
-                    _managers.FullAttentionManager,
-                    _managers_v2.FullAttentionManager.Params(),
-                ),
-            )
-            block_size = kwargs.pop("block_size", first_spec.block_size)
-            dcp_sharded = kwargs.pop("dcp_sharded", first_spec.dcp_sharded)
-            return KVCacheGroup(
-                kv_cache_specs={
-                    name: unwrap_layer_spec(entry)
-                    for name, entry in entry_or_specs.items()
-                },
-                manager_config=manager_config,
-                block_size=block_size,
-                dcp_sharded=dcp_sharded,
-                **kwargs,
-            )
-        if is_layer_config(entry_or_specs):
-            return KVCacheGroup.from_layers(
-                cast(Any, {name: entry_or_specs for name in layer_names}), **kwargs
-            )
-        # Bare KVCacheSpec: infer default ManagerConfig from spec type.
-        spec = unwrap_layer_spec(entry_or_specs)
-        if isinstance(spec, MambaSpec):
-            mgr_cls = _managers.MambaManager
-            params = _managers_v2.MambaManager.Params()
-        else:
-            mgr_cls = _managers.FullAttentionManager
-            params = _managers_v2.FullAttentionManager.Params()
-        manager_config = kwargs.pop("manager_config", ManagerConfig(mgr_cls, params))
-        block_size = kwargs.pop("block_size", spec.block_size)
-        dcp_sharded = kwargs.pop("dcp_sharded", spec.dcp_sharded)
-        return KVCacheGroup(
-            kv_cache_specs={name: spec for name in layer_names},
-            manager_config=manager_config,
+        is_draft = kwargs.pop("is_draft", False)
+        spec = AttentionSpec(
             block_size=block_size,
-            dcp_sharded=dcp_sharded,
+            num_kv_heads=num_kv_heads,
+            head_size=head_size,
+            dtype=dtype,
             **kwargs,
         )
-    assert KVCacheGroupSpec is not None
-    if isinstance(entry_or_specs, Mapping):
-        specs_dict = {
-            name: unwrap_layer_spec(entry) for name, entry in entry_or_specs.items()
-        }
-        assert UniformTypeKVCacheSpecs is not None
-        first_spec = next(iter(specs_dict.values()))
-        wrapped = UniformTypeKVCacheSpecs(
-            block_size=first_spec.block_size, kv_cache_specs=specs_dict
-        )
-        return KVCacheGroupSpec(
-            layer_names=list(specs_dict.keys()), kv_cache_spec=wrapped, **kwargs
-        )
-    return KVCacheGroupSpec(
-        layer_names=layer_names,
-        kv_cache_spec=unwrap_layer_spec(entry_or_specs),
+        cfg = _managers_v2.CircularBufferManager.layer_config(spec)
+        return replace(cfg, is_draft=is_draft) if is_draft else cfg
+    assert CircularBufferSpec is not None
+    return CircularBufferSpec(
+        block_size=block_size,
+        num_kv_heads=num_kv_heads,
+        head_size=head_size,
+        dtype=dtype,
         **kwargs,
     )

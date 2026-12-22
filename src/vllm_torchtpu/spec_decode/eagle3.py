@@ -30,7 +30,7 @@ from vllm.model_executor.model_loader import get_model_loader
 from vllm_torchtpu import envs
 from vllm_torchtpu.compilation.decorators import tpu_compile
 from vllm_torchtpu.compilation.owned_args import static_shape_args_owned
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     get_manager_cls,
     get_runner_kv_cache_entries,
     is_full_attention_entry,

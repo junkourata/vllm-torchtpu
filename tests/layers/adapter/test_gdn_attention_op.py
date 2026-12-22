@@ -28,7 +28,7 @@ from vllm.v1.attention.backends.utils import resolve_kv_cache_layout
 from vllm.v1.kv_cache_interface import MambaSpec
 
 from vllm_torchtpu.block_major_pool import BlockMajorPoolLayout, flat_manager_ids
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     get_mamba_num_prefill_checkpoint_blocks,
     get_mamba_prefill_checkpoint_alignment,
     unwrap_layer_spec,

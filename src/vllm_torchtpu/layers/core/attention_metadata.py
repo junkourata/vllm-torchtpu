@@ -33,7 +33,7 @@ from vllm.v1.kv_cache_interface import (
 )
 
 from vllm_torchtpu.compilation.decorators import tpu_compile
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     KVCacheGroupEntry,
     KVCacheLayerEntry,
     get_mamba_num_prefill_checkpoint_blocks,

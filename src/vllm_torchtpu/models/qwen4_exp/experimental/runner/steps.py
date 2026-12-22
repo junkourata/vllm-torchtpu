@@ -39,13 +39,13 @@ from vllm.distributed import get_pcp_group
 from vllm.utils.torch_utils import PIN_MEMORY
 
 from vllm_torchtpu.compilation import decorators
-from vllm_torchtpu.gdn_pool_layout import PrefillCheckpointUnits
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.core.kv_cache_compat import (
     get_mamba_num_prefill_checkpoint_blocks,
     get_mamba_prefill_checkpoint_alignment,
     group_block_size,
     is_mamba_entry,
 )
+from vllm_torchtpu.gdn_pool_layout import PrefillCheckpointUnits
 from vllm_torchtpu.layers.adapter import token_padding
 from vllm_torchtpu.layers.adapter.token_padding import TokenPaddingState
 from vllm_torchtpu.layers.core.attention_metadata import retain_h2d_source

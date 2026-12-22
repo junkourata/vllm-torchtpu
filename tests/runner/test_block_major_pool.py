@@ -46,8 +46,8 @@ from vllm_torchtpu.block_major_pool import (
     kernel_view,
     unified_block_major_enabled,
 )
+from vllm_torchtpu.core.kv_cache_compat import group_spec_for_builder
 from vllm_torchtpu.distributed.kv_transfer.raiden import pool_manifest as rpm
-from vllm_torchtpu.kv_cache_compat import group_spec_for_builder
 from vllm_torchtpu.kv_cache_materializer import (
     layer_to_pool_index,
     materialize_kv_cache_tensors,

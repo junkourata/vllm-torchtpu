@@ -97,8 +97,8 @@ from vllm.v1.metrics.cache_hit_source import CacheHitSource
 from vllm.v1.outputs import KVConnectorOutput
 
 from vllm_torchtpu import envs as tpu_envs
+from vllm_torchtpu.core.kv_cache_compat import is_mamba_entry
 from vllm_torchtpu.distributed import utils as dist_utils
-from vllm_torchtpu.kv_cache_compat import is_mamba_entry
 from vllm_torchtpu.logger import init_logger
 from vllm_torchtpu.offload.metrics import (
     RaidenOffloadingConnectorStats,
