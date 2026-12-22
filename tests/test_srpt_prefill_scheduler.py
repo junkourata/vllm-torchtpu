@@ -629,7 +629,9 @@ def test_tpu_model_runner_output_forwards_other_rank_decoding(shared_model_confi
 
     from vllm_torchtpu.runner.tpu_runner_async_output import TPUModelRunnerOutput
 
-    scheduler, _ = _build_real_scheduler(shared_model_config)
+    scheduler, _ = _build_real_scheduler(
+        shared_model_config, scheduler_cls=SrptPrefillScheduler
+    )
     assert scheduler._other_rank_decoding is False
 
     output_true = TPUModelRunnerOutput(req_ids=[], other_rank_decoding=True)
