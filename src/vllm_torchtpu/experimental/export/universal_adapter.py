@@ -1477,7 +1477,7 @@ class UniversalVllmExportableLLM(api.ExportableTextOnlyLLM):
             entry = group_representative_entry(group)
             if not (is_full_attention_entry(entry) or is_sliding_window_entry(entry)):
                 raise NotImplementedError(
-                    f"KV cache group {i} has a {type(group).__name__}; export supports "
+                    f"KV cache group {i} has a {type(entry).__name__}; export supports "
                     "full-attention and sliding-window groups"
                 )
             window = (

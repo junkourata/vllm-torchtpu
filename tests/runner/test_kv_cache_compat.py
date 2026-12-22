@@ -18,6 +18,7 @@ import torch
 from vllm.v1.attention.backends.registry import MambaAttentionBackendEnum
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
+    EncoderOnlyAttentionSpec,
     KVCacheConfig,
     KVCacheGroupSpec,
     KVCacheSpec,
@@ -92,6 +93,16 @@ def test_layer_entry_construction_and_predicates():
 
     assert kcc.is_sliding_window_entry(swa_mla)
     assert kcc.get_sliding_window(swa_mla) == 128
+
+    enc = EncoderOnlyAttentionSpec(
+        block_size=16, num_kv_heads=4, head_size=128, dtype=torch.bfloat16
+    )
+    assert kcc.is_encoder_only_spec(enc)
+    assert not kcc.is_encoder_only_spec(fa)
+
+    assert kcc.can_layers_share_block_table({"l0": fa, "l1": fa}) is True
+    assert kcc.can_layers_share_block_table({"l0": fa, "l1": swa}) is False
+    assert kcc.can_layers_share_block_table({}) is False
 
 
 def test_normalizer_and_pooling_cap_preserve_policy():
@@ -216,3 +227,4 @@ def test_group_page_sizes_and_raiden_helpers(monkeypatch):
         model_config=SimpleNamespace(max_model_len=128),
     )
     assert kcc.group_max_num_blocks_per_req(grp_fa, dummy_vcfg, 128) == 8
+    assert kcc.group_max_num_blocks_per_req(grp_fa, dummy_vcfg) == 8

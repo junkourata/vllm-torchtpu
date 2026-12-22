@@ -37,6 +37,7 @@ from vllm_torchtpu.core.kv_cache_compat import (
     is_full_attention_entry,
     is_mamba_entry,
     is_uniform_type_spec,
+    iter_leaf_specs,
 )
 
 _FP8_DTYPES = (torch.float8_e4m3fn, torch.float8_e5m2)
@@ -152,6 +153,8 @@ def compresses_rows(spec: KVCacheSpec) -> bool:
     over rank pairs, or a compressed cache). MLA specs are left out: their
     page geometry comes from the MLA backend.
     """
+    if is_uniform_type_spec(spec):
+        return any(compresses_rows(leaf) for leaf in iter_leaf_specs(spec))
     return (
         is_full_attention_entry(spec)
         and not isinstance(spec, MLAAttentionSpec)

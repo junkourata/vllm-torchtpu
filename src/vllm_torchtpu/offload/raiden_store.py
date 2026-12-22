@@ -2008,7 +2008,7 @@ def resolve_attention_geometry(
     assert groups, "TPURaidenOffloadingConnector: no KV cache groups"
     # The geometry below is derived from the full `block_size`, while a
     # row-compressing spec's page stores block_size // tokens_per_state rows.
-    if any(compresses_rows(group_representative_spec(g)) for g in groups):
+    if any(compresses_rows(leaf) for g in groups for leaf in group_leaf_specs(g)):
         raise NotImplementedError(
             "TPURaidenOffloadingConnector does not support attention specs whose "
             "page stores block_size // tokens_per_state rows"
@@ -2016,14 +2016,14 @@ def resolve_attention_geometry(
 
     if len(groups) == 1:
         leaves = group_leaf_specs(groups[0])
-        spec0 = group_representative_spec(groups[0])
-        assert leaves and all(
-            is_full_attention_entry(leaf) and isinstance(leaf, AttentionSpec)
-            for leaf in leaves
-        ), (
-            "TPURaidenOffloadingConnector: single-group models must be full-attention; "
-            f"got {type(spec0).__name__}"
-        )
+        assert leaves, "TPURaidenOffloadingConnector: KV cache group has no leaves"
+        for leaf in leaves:
+            assert is_full_attention_entry(leaf) and isinstance(leaf, AttentionSpec), (
+                "TPURaidenOffloadingConnector: single-group models must be "
+                f"full-attention; got {type(leaf).__name__}"
+            )
+        spec0 = leaves[0]
+        assert isinstance(spec0, AttentionSpec)
         geometries = {_attention_geometry_key(leaf) for leaf in leaves}
         assert len(geometries) == 1, (
             "TPURaidenOffloadingConnector: single-group models must have uniform "

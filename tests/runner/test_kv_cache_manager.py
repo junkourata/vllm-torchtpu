@@ -3869,8 +3869,6 @@ def test_owned_cache_shape_rejects_the_unified_pool():
 def test_pad_native_attention_regions_budgets_every_leaf_in_mixed_group():
     """When one group holds two attention geometries, `_pad_native_attention_regions`
     must budget every leaf's native page rather than only the first leaf."""
-    from vllm.v1.kv_cache_interface import KVCacheGroupSpec, UniformTypeKVCacheSpecs
-
     mla = MLAAttentionSpec(
         block_size=16, num_kv_heads=1, head_size=576, dtype=torch.bfloat16
     )
