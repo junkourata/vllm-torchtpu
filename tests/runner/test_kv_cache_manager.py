@@ -174,9 +174,10 @@ class DummyKda(DummyMamba):
 class DummyMamba2(DummyMamba):
     """DummyMamba reporting the MAMBA2 backend, as Mamba-2 and Mamba-3 layers do."""
 
-    def __init__(self, shapes=None):
+    def __init__(self, shapes=None, *, tp_replicated: bool = False):
         super().__init__()
         self._shapes = shapes
+        self._tp_replicated = tp_replicated
 
     def _state_spec(self, vllm_config):
         spec = super()._state_spec(vllm_config)
@@ -187,6 +188,7 @@ class DummyMamba2(DummyMamba):
             ),
             dtypes=tuple(spec.dtypes),
             mamba_type=MambaAttentionBackendEnum.MAMBA2,
+            tp_replicated=self._tp_replicated,
         )
 
 
@@ -1471,14 +1473,15 @@ class TestKVCacheManager:
         mem = "vllm_torchtpu.utils.torch.accelerator.get_memory_info"
         large_shapes = ((8, 128), (16, 64, 32))  # 133,120 B (2x small)
 
-        # 2 small + 2 large -> G = 2 groups.
+        # 2 small + 2 large (distinct tp_replicated so vLLM splits them into
+        # G = 2 groups even after page-size unification).
         # Exact total: 17 * (2 * 66,560 + 2 * 133,120) = 6,789,120 B (~6.47 MiB).
         # Max-padded overestimate would be 17 * 4 * 133,120 = 9,052,160 B (~8.63 MiB).
         mock_get_layers.return_value = {
             "mamba_0": DummyMamba2(),
             "mamba_1": DummyMamba2(),
-            "mamba_2": DummyMamba2(shapes=large_shapes),
-            "mamba_3": DummyMamba2(shapes=large_shapes),
+            "mamba_2": DummyMamba2(shapes=large_shapes, tp_replicated=True),
+            "mamba_3": DummyMamba2(shapes=large_shapes, tp_replicated=True),
         }
         # 8 MiB fits exact total (6.47 MiB) even though max-padded (8.63 MiB) would not.
         budget_8m = 8 * 1024 * 1024
@@ -1505,7 +1508,7 @@ class TestKVCacheManager:
             "mamba_0": DummyMamba2(),
             "mamba_1": DummyMamba2(),
             "mamba_2": DummyMamba2(),
-            "mamba_3": DummyMamba2(shapes=large_shapes),
+            "mamba_3": DummyMamba2(shapes=large_shapes, tp_replicated=True),
         }
         with patch(mem, return_value=(10 * 1024**3, 10 * 1024**3)):
             self.runner.get_kv_cache_spec()

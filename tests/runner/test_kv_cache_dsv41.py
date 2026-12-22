@@ -79,6 +79,20 @@ SPARSECORE_CAP_BYTES: int = 16 << 30
 MAX_L20_SINGLE_BANK_BLOCKS: int = 524_288
 
 
+def _kv_cache_config_from_memory(
+    vllm_config: VllmConfig,
+    groups: list[KVCacheGroup],
+    available_memory: int,
+) -> KVCacheConfig:
+    if not groups:
+        return kcu.get_kv_cache_config_from_groups(vllm_config, groups, 1)
+    probe = kcu.get_kv_cache_config_from_groups(vllm_config, groups, 1)
+    bytes_per_block = probe.kv_cache_tensors[0].size
+    return kcu.get_kv_cache_config_from_groups(
+        vllm_config, groups, available_memory // bytes_per_block
+    )
+
+
 class _StubCacheModule(DsV41CacheMixin, AttentionLayerBase):
     def __init__(self, spec: KVCacheLayerConfig | None) -> None:
         super().__init__()
@@ -443,12 +457,12 @@ def test_should_enable_blhnc_and_multi_shape_raiden_offload_when_arch_is_dsv41(
     prepared = DsV41KVCacheAllocator.prepare_kv_cache_specs(raw_specs, 16)
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
     upstream_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
     assert upstream_bpb == expected_bpb
-    small_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, upstream_bpb * 4)
+    small_cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * 4)
 
     monkeypatch.setattr(raiden_store, "_all_ranks_leaf_kv_cache_specs", None)
     record_all_ranks_leaf_kv_cache_specs([small_cfg])
@@ -528,11 +542,11 @@ def test_should_prioritize_dsv41_before_dsv4_in_kv_cache_manager(
 
     groups = kcu.get_kv_cache_groups(vcfg, specs.copy())
     bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    kv_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, bpb * 3)
+    kv_cfg = _kv_cache_config_from_memory(vcfg, groups, bpb * 3)
 
     monkeypatch.setattr("vllm_torchtpu.envs.VLLM_TPU_BLOCK_MAJOR_KV", 1)
     with pytest.raises(NotImplementedError, match="the DSv4.1 word-pool KV layout"):
@@ -572,7 +586,7 @@ def test_should_prioritize_dsv41_before_dsv4_in_kv_cache_manager(
     ):
         v4_specs = v4_mgr.get_kv_cache_spec()
         v4_groups = kcu.get_kv_cache_groups(v4_runner.vllm_config, v4_specs.copy())
-        v4_cfg = kcu.get_kv_cache_config_from_groups(
+        v4_cfg = _kv_cache_config_from_memory(
             v4_runner.vllm_config, v4_groups, 1024 * 1024
         )
         v4_mgr.initialize_kv_cache(v4_cfg)
@@ -604,7 +618,7 @@ def test_should_prioritize_dsv41_before_dsv4_in_kv_cache_manager(
     plain_groups = kcu.get_kv_cache_groups(
         plain_runner.vllm_config, {"model.layers.0.attn": plain_spec}
     )
-    plain_cfg = kcu.get_kv_cache_config_from_groups(
+    plain_cfg = _kv_cache_config_from_memory(
         plain_runner.vllm_config, plain_groups, 1024 * 1024
     )
     with (
@@ -664,14 +678,14 @@ def test_should_pack_dsv41_into_contiguous_pools_with_zero_waste_up_to_sc_limit(
     raw_specs = _build_dsv41_specs(index_sources=index_sources)
     prepared = DsV41KVCacheAllocator.prepare_kv_cache_specs(raw_specs, 16)
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
-    full_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, budget_gib * GIB_BYTES)
+    full_cfg = _kv_cache_config_from_memory(vcfg, groups, budget_gib * GIB_BYTES)
 
     upstream_bpb = full_cfg.kv_cache_tensors[0].block_stride
     assert upstream_bpb == expected_bpb
     assert full_cfg.num_blocks == (budget_gib * GIB_BYTES) // upstream_bpb
     assert full_cfg.num_blocks * 64 * 512 <= SPARSECORE_CAP_BYTES
 
-    small_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, upstream_bpb * 6)
+    small_cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * 6)
     runner = _make_manager_runner(vcfg, {})
     allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, runner))
     kv_caches: dict[str, Any] = {}
@@ -719,7 +733,7 @@ def test_should_accept_524288_blocks_and_reject_524289_single_bank_sc_limit(
         _build_dsv41_specs(index_sources=index_sources), 16
     )
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
-    legal_cfg = kcu.get_kv_cache_config_from_groups(
+    legal_cfg = _kv_cache_config_from_memory(
         vcfg, groups, MAX_L20_SINGLE_BANK_BLOCKS * expected_bpb
     )
     assert legal_cfg.num_blocks == MAX_L20_SINGLE_BANK_BLOCKS
@@ -757,11 +771,11 @@ def test_should_keep_shared_pools_disjoint_and_preserve_cow_and_zero_blocks_when
     )
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
     upstream_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, upstream_bpb * 5)
+    cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * 5)
 
     forward_ctx: dict[str, Any] = {
         name: _StubCacheModule(spec) for name, spec in prepared.items()
@@ -1113,7 +1127,7 @@ def test_should_keep_exact_budget_across_ring_capacities_block_sizes_and_head_di
     )
     prepared = DsV41KVCacheAllocator.prepare_kv_cache_specs(raw_specs, swa_bs)
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
-    full_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, budget_gib * GIB_BYTES)
+    full_cfg = _kv_cache_config_from_memory(vcfg, groups, budget_gib * GIB_BYTES)
     upstream_bpb = full_cfg.kv_cache_tensors[0].block_stride
 
     scale_blocks = 4
@@ -1122,9 +1136,7 @@ def test_should_keep_exact_budget_across_ring_capacities_block_sizes_and_head_di
         "vllm_torchtpu.runner.kv_cache_dsv41.SPARSECORE_MAX_TENSOR_BYTES",
         scaled_sc_cap,
     )
-    small_cfg = kcu.get_kv_cache_config_from_groups(
-        vcfg, groups, upstream_bpb * scale_blocks
-    )
+    small_cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * scale_blocks)
     runner = _make_manager_runner(vcfg, {})
     allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, runner))
     kv_caches: dict[str, Any] = {}
@@ -1271,11 +1283,11 @@ def test_should_split_non_pow2_mla_layers_into_dyadic_pools_for_swa_overlay() ->
     prepared = DsV41KVCacheAllocator.prepare_kv_cache_specs(raw_specs, 16)
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
     upstream_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    small_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, upstream_bpb * 4)
+    small_cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * 4)
     runner = _make_manager_runner(vcfg, {})
     allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, runner))
     kv_caches: dict[str, Any] = {}
@@ -1347,11 +1359,11 @@ def test_should_cap_overlay_group_by_target_block_bytes_when_sibling_overflows()
     ]
     assert len(state_groups) == 2
     upstream_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    small_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, upstream_bpb * 4)
+    small_cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * 4)
     runner = _make_manager_runner(vcfg, {})
     allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, runner))
     kv_caches: dict[str, Any] = {}
@@ -1376,11 +1388,11 @@ def test_should_prevent_unbudgeted_hbm_when_mla_cap_clamps_merging() -> None:
 
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
     upstream_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    small_cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, upstream_bpb * 4)
+    small_cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * 4)
     runner = _make_manager_runner(vcfg, {})
     allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, runner))
     kv_caches: dict[str, Any] = {}
@@ -1429,11 +1441,11 @@ def test_should_prevent_unbudgeted_hbm_when_mla_cap_clamps_merging() -> None:
     }
     mixed_groups = kcu.get_kv_cache_groups(vcfg, mixed_specs.copy())
     mixed_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, mixed_groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, mixed_groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    mixed_cfg = kcu.get_kv_cache_config_from_groups(vcfg, mixed_groups, mixed_bpb * 4)
+    mixed_cfg = _kv_cache_config_from_memory(vcfg, mixed_groups, mixed_bpb * 4)
     ordered_mixed_layers = [
         name for group in mixed_cfg.kv_cache_groups for name in group.layer_names
     ]
@@ -1484,11 +1496,11 @@ def test_should_prevent_unbudgeted_hbm_when_mla_cap_clamps_merging() -> None:
     min_specs: dict[str, KVCacheLayerConfig] = {"model.layers.0.attn": min_mla_spec}
     min_groups = kcu.get_kv_cache_groups(vcfg, min_specs.copy())
     min_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, min_groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, min_groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    min_cfg = kcu.get_kv_cache_config_from_groups(vcfg, min_groups, min_bpb * 4)
+    min_cfg = _kv_cache_config_from_memory(vcfg, min_groups, min_bpb * 4)
     min_max_blocks = SPARSECORE_CAP_BYTES // (8 * 512)
     extreme_over_cfg = dataclasses.replace(min_cfg, num_blocks=min_max_blocks + 1)
     with (
@@ -1540,13 +1552,11 @@ def test_should_reject_unaligned_row_bytes_and_bind_swa_raw_pool_directly() -> N
     }
     bad_mla_groups = kcu.get_kv_cache_groups(vcfg, bad_mla_specs.copy())
     bad_mla_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, bad_mla_groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, bad_mla_groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    bad_mla_cfg = kcu.get_kv_cache_config_from_groups(
-        vcfg, bad_mla_groups, bad_mla_bpb * 4
-    )
+    bad_mla_cfg = _kv_cache_config_from_memory(vcfg, bad_mla_groups, bad_mla_bpb * 4)
     with pytest.raises(ValueError, match="positive multiple of 512 bytes"):
         DsV41KVCacheAllocator(
             cast(TPUModelRunner, _make_manager_runner(vcfg, {}))
@@ -1567,11 +1577,11 @@ def test_should_reject_unaligned_row_bytes_and_bind_swa_raw_pool_directly() -> N
     }
     swa_groups = kcu.get_kv_cache_groups(vcfg, swa_only_specs.copy())
     swa_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, swa_groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, swa_groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    swa_cfg = kcu.get_kv_cache_config_from_groups(vcfg, swa_groups, swa_bpb * 4)
+    swa_cfg = _kv_cache_config_from_memory(vcfg, swa_groups, swa_bpb * 4)
     swa_runner = _make_manager_runner(vcfg, {})
     swa_allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, swa_runner))
     swa_kv_caches: dict[str, Any] = {}
@@ -1593,11 +1603,11 @@ def test_should_align_shared_mla_and_rope_page_scales_for_csa_gather(
     )
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
     bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, bpb * 4)
+    cfg = _kv_cache_config_from_memory(vcfg, groups, bpb * 4)
     forward_ctx = {name: _StubCacheModule(spec) for name, spec in prepared.items()}
     runner = _make_manager_runner(vcfg, forward_ctx)
     allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, runner))
@@ -1648,11 +1658,11 @@ def test_should_roundtrip_3d_shared_mla_pools_on_tpu7x() -> None:
     prepared = DsV41KVCacheAllocator.prepare_kv_cache_specs(raw_specs, 16)
     groups = kcu.get_kv_cache_groups(vcfg, prepared.copy())
     upstream_bpb = (
-        kcu.get_kv_cache_config_from_groups(vcfg, groups, GIB_BYTES)
+        _kv_cache_config_from_memory(vcfg, groups, GIB_BYTES)
         .kv_cache_tensors[0]
         .block_stride
     )
-    cfg = kcu.get_kv_cache_config_from_groups(vcfg, groups, upstream_bpb * 4)
+    cfg = _kv_cache_config_from_memory(vcfg, groups, upstream_bpb * 4)
 
     forward_ctx = {name: _StubCacheModule(spec) for name, spec in prepared.items()}
     runner = _make_manager_runner(vcfg, forward_ctx)

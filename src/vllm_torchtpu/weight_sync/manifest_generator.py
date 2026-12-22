@@ -615,6 +615,72 @@ def _validate_and_invert_orig_to_new_regex(
     return inv_prefixes
 
 
+def _renaming_key(entry: Any) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    src = getattr(entry, "source_patterns", None)
+    dst = getattr(entry, "target_patterns", None)
+    if (
+        isinstance(src, (list, tuple))
+        and isinstance(dst, (list, tuple))
+        and all(isinstance(p, str) for p in src)
+        and all(isinstance(p, str) for p in dst)
+    ):
+        return (tuple(src), tuple(dst))
+    return None
+
+
+def _validate_orig_to_new_renaming(
+    renaming: Any,
+    model: torch.nn.Module,
+) -> None:
+    """Allow ``orig_to_new_renaming`` only for Transformers legacy no-op rules.
+
+    vLLM's ``Transformers`` backend populates ``orig_to_new_renaming`` from
+    ``get_model_conversion_mapping(model.model)``, which by default appends
+    Transformers' legacy checkpoint compatibility renamings (e.g. ``gamma ->
+    weight``, ``beta -> bias``). Allow entries that come strictly from
+    ``add_legacy=True`` (absent when ``add_legacy=False``); fail closed on any
+    model-specific or custom renaming.
+    """
+    if not isinstance(renaming, (list, tuple)):
+        raise NotImplementedError(
+            "hf_to_vllm_mapper.orig_to_new_renaming is not supported; "
+            "only orig_to_new_prefix can be inverted safely."
+        )
+    base_model = getattr(model, "model", None)
+    allowed_legacy: set[tuple[tuple[str, ...], tuple[str, ...]]] = set()
+    if base_model is not None:
+        try:
+            from transformers.conversion_mapping import (
+                WeightRenaming,
+                get_model_conversion_mapping,
+            )
+
+            with_legacy = {
+                k
+                for m in get_model_conversion_mapping(base_model, add_legacy=True)
+                if isinstance(m, WeightRenaming)
+                and (k := _renaming_key(m)) is not None
+            }
+            without_legacy = {
+                k
+                for m in get_model_conversion_mapping(base_model, add_legacy=False)
+                if isinstance(m, WeightRenaming)
+                and (k := _renaming_key(m)) is not None
+            }
+            allowed_legacy = with_legacy - without_legacy
+        except Exception:
+            allowed_legacy = set()
+
+    for entry in renaming:
+        key = _renaming_key(entry)
+        if key is None or key not in allowed_legacy:
+            raise NotImplementedError(
+                "hf_to_vllm_mapper.orig_to_new_renaming entry "
+                f"{entry!r} is not supported; only standard Transformers "
+                "legacy WeightRenaming entries are allowed."
+            )
+
+
 def _make_to_hf_key(
     model: torch.nn.Module,
     packed: Mapping[str, tuple[str, ...]] | None = None,
@@ -624,13 +690,15 @@ def _make_to_hf_key(
     for attr in (
         "orig_to_new_substr",
         "orig_to_new_suffix",
-        "orig_to_new_renaming",
     ):
         if getattr(mapper, attr, None):
             raise NotImplementedError(
                 f"hf_to_vllm_mapper.{attr} is not supported; "
                 "only orig_to_new_prefix can be inverted safely."
             )
+    renaming = getattr(mapper, "orig_to_new_renaming", None)
+    if renaming:
+        _validate_orig_to_new_renaming(renaming, model)
     regex_map = getattr(mapper, "orig_to_new_regex", None)
     regex_inv_prefixes = (
         _validate_and_invert_orig_to_new_regex(regex_map, model) if regex_map else []

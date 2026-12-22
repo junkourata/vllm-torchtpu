@@ -958,3 +958,39 @@ def test_transformers_backend_mapper_and_tp_aware_rmsnorm() -> None:
     )
     with pytest.raises(NotImplementedError, match="Conflicting prefix inversion"):
         generate_manifest(m_conflict)
+
+
+def test_transformers_legacy_orig_to_new_renaming(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy Transformers WeightRenaming entries pass; model-specific ones fail."""
+    import sys
+
+    class _WeightRenaming:
+        def __init__(self, src: list[str], dst: list[str]) -> None:
+            self.source_patterns = src
+            self.target_patterns = dst
+
+    legacy_gamma = _WeightRenaming([r"LayerNorm\.gamma"], ["LayerNorm.weight"])
+    custom_rename = _WeightRenaming([r"\.block_sparse_moe\."], [".mlp."])
+
+    fake_conv = SimpleNamespace(
+        WeightRenaming=_WeightRenaming,
+        get_model_conversion_mapping=lambda _model, *, add_legacy=True: (
+            [legacy_gamma, custom_rename] if add_legacy else [custom_rename]
+        ),
+    )
+    fake_pkg = SimpleNamespace(conversion_mapping=fake_conv)
+    monkeypatch.setitem(sys.modules, "transformers", fake_pkg)
+    monkeypatch.setitem(sys.modules, "transformers.conversion_mapping", fake_conv)
+
+    m_ok = Qwen2ForCausalLM()
+    m_ok.hf_to_vllm_mapper = SimpleNamespace(orig_to_new_renaming=[legacy_gamma])
+    _assert_round_trip(generate_manifest(m_ok), build_qwen2_hf_weights())
+
+    m_bad = Qwen2ForCausalLM()
+    m_bad.hf_to_vllm_mapper = SimpleNamespace(
+        orig_to_new_renaming=[legacy_gamma, custom_rename]
+    )
+    with pytest.raises(NotImplementedError, match="orig_to_new_renaming"):
+        generate_manifest(m_bad)

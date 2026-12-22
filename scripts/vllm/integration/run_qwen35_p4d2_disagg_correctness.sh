@@ -262,11 +262,23 @@ prefill_prefix_cache_hits_after="$(read_prefill_prefix_cache_hits)"
 prefill_prefix_cache_hits_delta=$((
   prefill_prefix_cache_hits_after - prefill_prefix_cache_hits_before
 ))
+probe_prompt_tokens="$(
+  awk '/^REPEAT_PROMPT_TOKENS_MIN / {print $2; exit}' \
+    "${RUN_DIR}/logs/prefix_cache_hit_probe.log"
+)"
+if [[ -z "${probe_prompt_tokens}" ]]; then
+  echo "Failed to read REPEAT_PROMPT_TOKENS_MIN from prefix_cache_hit_probe.log" >&2
+  exit 1
+fi
+expected_prefill_hit_tokens_per_req=$((
+  ((probe_prompt_tokens - 1) / expected_prefill_scheduler_block_size) *
+  expected_prefill_scheduler_block_size
+))
 expected_prefill_prefix_cache_hits_delta=$((
-  expected_prefill_scheduler_block_size * (P4D2_PREFIX_HIT_PROBE_COUNT - 1)
+  expected_prefill_hit_tokens_per_req * (P4D2_PREFIX_HIT_PROBE_COUNT - 1)
 ))
 expected_warm_prefill_prefix_cache_hits_delta=$((
-  expected_prefill_scheduler_block_size * P4D2_PREFIX_HIT_PROBE_COUNT
+  expected_prefill_hit_tokens_per_req * P4D2_PREFIX_HIT_PROBE_COUNT
 ))
 echo "PREFILL_PREFIX_CACHE_HITS_DELTA ${prefill_prefix_cache_hits_delta}"
 if ((prefill_prefix_cache_hits_delta != expected_prefill_prefix_cache_hits_delta && prefill_prefix_cache_hits_delta != expected_warm_prefill_prefix_cache_hits_delta)); then

@@ -2276,6 +2276,20 @@ def _hybrid_kv_specs(
     }
 
 
+def _kv_cache_config_from_memory(
+    vllm_config: Any,
+    groups: list[Any],
+    available_memory: int,
+) -> Any:
+    if not groups:
+        return get_kv_cache_config_from_groups(vllm_config, groups, 1)
+    probe = get_kv_cache_config_from_groups(vllm_config, groups, 1)
+    bytes_per_block = probe.kv_cache_tensors[0].size
+    return get_kv_cache_config_from_groups(
+        vllm_config, groups, available_memory // bytes_per_block
+    )
+
+
 @pytest.mark.parametrize(
     "layout",
     [KVCacheLayout.LBNHC, KVCacheLayout.BLNHC],
@@ -2298,9 +2312,7 @@ def test_kv_cache_grouping_recovers_capacity_at_k3(layout: KVCacheLayout) -> Non
     pool_bytes = 17179869184
 
     default_groups = get_kv_cache_groups(vllm_config, dict(specs))
-    default_cfg = get_kv_cache_config_from_groups(
-        vllm_config, default_groups, pool_bytes
-    )
+    default_cfg = _kv_cache_config_from_memory(vllm_config, default_groups, pool_bytes)
     default_tokens, _ = get_kv_cache_capacity(vllm_config, default_cfg)
     assert [len(group.layer_names) for group in default_groups] == [37, 26]
     assert default_cfg.num_blocks == 506
@@ -2310,7 +2322,7 @@ def test_kv_cache_grouping_recovers_capacity_at_k3(layout: KVCacheLayout) -> Non
     model_groups = DefaultKVCacheConfigBuilder().get_kv_cache_groups(
         vllm_config, dict(specs)
     )
-    model_cfg = get_kv_cache_config_from_groups(vllm_config, model_groups, pool_bytes)
+    model_cfg = _kv_cache_config_from_memory(vllm_config, model_groups, pool_bytes)
     model_tokens, _ = get_kv_cache_capacity(vllm_config, model_cfg)
     assert [len(group.layer_names) for group in model_groups] == [19, 18, 26]
     assert sorted(
@@ -2334,7 +2346,7 @@ def test_kv_cache_grouping_matches_default_at_k0_and_short_context() -> None:
     )
     k0_groups = Qwen4ExpForCausalLM.get_kv_cache_groups(k0_config, dict(k0_specs))
     assert k0_groups == get_kv_cache_groups(k0_config, dict(k0_specs))
-    k0_cfg = get_kv_cache_config_from_groups(k0_config, k0_groups, 17179869184)
+    k0_cfg = _kv_cache_config_from_memory(k0_config, k0_groups, 17179869184)
     k0_tokens, _ = get_kv_cache_capacity(k0_config, k0_cfg)
     assert k0_cfg.num_blocks == 840
     assert k0_tokens == 683853

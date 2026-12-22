@@ -2386,7 +2386,9 @@ class PallasMLAttentionBackendImpl(MLAAttentionImpl):
         )
         # vLLM v0.35's MLAAttention.__init__ checks self.impl.is_sparse when
         # use_sparse=True and passes topk_indices_buffer in extra_impl_args.
-        self.is_sparse = bool(
+        # Assign via __dict__ because MLAAttentionImpl.is_sparse is ClassVar[bool]
+        # while PallasMLAttentionBackendImpl serves both dense and sparse MLA.
+        self.__dict__["is_sparse"] = bool(
             kwargs.get("use_sparse", False) or "topk_indices_buffer" in kwargs
         )
 

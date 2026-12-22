@@ -38,13 +38,13 @@ from vllm_torchtpu.multimodal import video_decode_patch
 
 PINNED_SOURCE_HASHES = {
     "decode_opencv": (
-        "a8725e87614ddcbe2742be11cefaecd8b8bce68fd038f88e62fc5f05b978aed8"
+        "8085f63a4a3efacb099d0320e41a160eb601f848139c3d70a9f99ffa1b5b8efd"
     ),
     "open_video_capture": (
         "5b14dd5a610ba31df88091fe507ee3fe191e07384b6baa10f8d8816737bdd0d9"
     ),
     "get_video_metadata": (
-        "955354bc80417a7a11752afdf03c80acd06f516298f9ba25191b6e72c37ede0a"
+        "434a725a22ba9117e602bd8517834666f41c522c5c25d062c5c4d6686b312901"
     ),
     "_read_frames_no_recovery": (
         "43166692aa75a2c3441a5747f569a531bde17eb04854a69e0a0a5982df5bb974"
