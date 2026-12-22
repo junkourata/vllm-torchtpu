@@ -415,3 +415,17 @@ def maybe_patch_qwen3_vl(model_config: Optional["ModelConfig"] = None) -> bool |
     _patch_qwen3_vl_vision_attention(modeling)
     _patch_qwen3_vl_vision_transformer(modeling)
     return None
+
+
+def _qwen3_vl_configs() -> tuple[type, ...]:
+    """Configs of the models built on the Qwen3-VL vision tower and processor."""
+    from transformers import Cosmos3OmniConfig, Qwen3VLConfig, Qwen3VLMoeConfig
+
+    return (Qwen3VLConfig, Qwen3VLMoeConfig, Cosmos3OmniConfig)
+
+
+def _has_qwen3_vl_vision(model_config: Optional["ModelConfig"]) -> bool:
+    """Whether the model is Qwen3-VL, Qwen3-VL-MoE or Cosmos3."""
+    return model_config is not None and isinstance(
+        model_config.hf_config, _qwen3_vl_configs()
+    )
