@@ -400,9 +400,7 @@ def _uses_default_kv_grouping(
     ):
         return True
     return (
-        any(
-            isinstance(lc.spec, HiddenStateCacheSpec) for lc in layer_configs.values()
-        )
+        any(isinstance(lc.spec, HiddenStateCacheSpec) for lc in layer_configs.values())
         or len({lc.spec.page_size_bytes for lc in layer_configs.values()}) != 1
         or can_share_block_table(layer_configs)
     )

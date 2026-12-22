@@ -25,9 +25,13 @@ Run on TPU (when available):
     pytest tests/layers/adapter/quantization/test_fp8.py -v --use-tpu
 """
 
+from types import SimpleNamespace
+
 import jax.numpy as jnp
 import pytest
 import torch
+from vllm.distributed import parallel_state
+from vllm.model_executor.layers.quantization import fp8 as vllm_fp8
 
 from vllm_torchtpu.layers.adapter.linear_common import _quantized_matmul_jax
 from vllm_torchtpu.layers.adapter.quantization.fp8 import (
@@ -55,11 +59,6 @@ def test_fp8_config_rejects_store_dtype():
 def test_fp8_linear_create_weights_sets_null_kernel_and_restores_factory(monkeypatch):
     """create_weights populates fp8_linear with a null input_quant_key and
     restores vllm's init_fp8_linear_kernel afterward."""
-    from types import SimpleNamespace
-
-    from vllm.distributed import parallel_state
-    from vllm.model_executor.layers.quantization import fp8 as vllm_fp8
-
     monkeypatch.setattr(
         parallel_state, "_TP", SimpleNamespace(world_size=1, rank_in_group=0)
     )

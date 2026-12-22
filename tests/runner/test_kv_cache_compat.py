@@ -100,8 +100,7 @@ def _make_kv_cache_group(
     assert kcc.KVCacheGroupSpec is not None
     if isinstance(entry_or_specs, Mapping):
         specs_dict = {
-            name: kcc.unwrap_layer_spec(entry)
-            for name, entry in entry_or_specs.items()
+            name: kcc.unwrap_layer_spec(entry) for name, entry in entry_or_specs.items()
         }
         assert kcc.UniformTypeKVCacheSpecs is not None
         first_spec = next(iter(specs_dict.values()))

@@ -87,9 +87,7 @@ class _StubCacheModule(DsV41CacheMixin, AttentionLayerBase):
     def get_attn_backend(self) -> type[Any]:
         return PallasAttentionBackend
 
-    def get_kv_cache_config(
-        self, vllm_config: VllmConfig
-    ) -> KVCacheLayerConfig | None:
+    def get_kv_cache_config(self, vllm_config: VllmConfig) -> KVCacheLayerConfig | None:
         del vllm_config
         return self.spec
 
@@ -1196,9 +1194,7 @@ def test_should_handle_edge_topologies_overflow_and_invalid_specs() -> None:
     runner = _make_manager_runner(_make_blhnc_vllm_config(), {})
     allocator = DsV41KVCacheAllocator(cast(TPUModelRunner, runner))
     empty_cfg = KVCacheConfig(num_blocks=2, kv_cache_tensors=[], kv_cache_groups=[])
-    allocator.initialize_kv_cache(
-        empty_cfg, lambda n: overflow_specs[n].spec, {}
-    )
+    allocator.initialize_kv_cache(empty_cfg, lambda n: overflow_specs[n].spec, {})
     assert runner.kv_cache_raw_tensors == []
 
     bad_cfg = KVCacheConfig(
@@ -1257,9 +1253,7 @@ def test_should_handle_edge_topologies_overflow_and_invalid_specs() -> None:
     )
     runner.shared_kv_cache_layers = {"unrelated.shared": "unrelated.target"}
     het_caches: dict[str, Any] = {}
-    allocator.initialize_kv_cache(
-        het_cfg, lambda n: het_specs[n].spec, het_caches
-    )
+    allocator.initialize_kv_cache(het_cfg, lambda n: het_specs[n].spec, het_caches)
     assert len(het_caches) == 5
     allocator.bind_paged_caches({"unrelated.other": object()})
 
@@ -1462,9 +1456,7 @@ def test_should_prevent_unbudgeted_hbm_when_mla_cap_clamps_merging() -> None:
     ):
         DsV41KVCacheAllocator(
             cast(TPUModelRunner, _make_manager_runner(vcfg, {}))
-        ).initialize_kv_cache(
-            over_both_cfg, lambda n: mixed_specs[n].spec, {}
-        )
+        ).initialize_kv_cache(over_both_cfg, lambda n: mixed_specs[n].spec, {})
 
     # Regression: when allocated bytes/block exceed vLLM's budgeted block_stride
     # (e.g. unbudgeted overflow pools), fail fast instead of oversubscribing HBM.
@@ -1512,9 +1504,7 @@ def test_should_prevent_unbudgeted_hbm_when_mla_cap_clamps_merging() -> None:
     ):
         DsV41KVCacheAllocator(
             cast(TPUModelRunner, _make_manager_runner(vcfg, {}))
-        ).initialize_kv_cache(
-            extreme_over_cfg, lambda n: min_specs[n].spec, {}
-        )
+        ).initialize_kv_cache(extreme_over_cfg, lambda n: min_specs[n].spec, {})
 
 
 def test_should_reject_unaligned_row_bytes_and_bind_swa_raw_pool_directly() -> None:
@@ -1560,9 +1550,7 @@ def test_should_reject_unaligned_row_bytes_and_bind_swa_raw_pool_directly() -> N
     with pytest.raises(ValueError, match="positive multiple of 512 bytes"):
         DsV41KVCacheAllocator(
             cast(TPUModelRunner, _make_manager_runner(vcfg, {}))
-        ).initialize_kv_cache(
-            bad_mla_cfg, lambda n: bad_mla_specs[n].spec, {}
-        )
+        ).initialize_kv_cache(bad_mla_cfg, lambda n: bad_mla_specs[n].spec, {})
 
     # SWA binds the 3D raw_pool directly (like Indexer and State), supporting
     # 512B-aligned shapes like head_size=896, block_size=16 (56 rows/page).

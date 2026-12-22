@@ -762,9 +762,7 @@ def test_direct_attention_allocation_rejects_mixed_attention_group():
     )
 
     spec_a = FullAttentionManager.layer_config(
-        AttentionSpec(
-            block_size=16, num_kv_heads=2, head_size=64, dtype=torch.bfloat16
-        )
+        AttentionSpec(block_size=16, num_kv_heads=2, head_size=64, dtype=torch.bfloat16)
     )
     spec_b = FullAttentionManager.layer_config(
         AttentionSpec(
