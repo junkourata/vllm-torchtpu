@@ -37,14 +37,13 @@ from vllm_torchtpu.experimental.export import (
     weight_mapper,
 )
 from vllm_torchtpu.experimental.export.trace import trace
-from vllm_torchtpu.kv_cache_compat import (
-    get_layer_kv_cache_entry,
+from vllm_torchtpu.layers.adapter.gate_linear import BF16X3_WEIGHT_BUFFER
+from vllm_torchtpu.layers.core.attention_metadata import AttentionMetadata
+from vllm_torchtpu.runner.kv_cache_compat import (
     get_sliding_window,
     is_full_attention_entry,
     is_sliding_window_entry,
 )
-from vllm_torchtpu.layers.adapter.gate_linear import BF16X3_WEIGHT_BUFFER
-from vllm_torchtpu.layers.core.attention_metadata import AttentionMetadata
 
 # The vLLM TPU runner's smallest request padding (`tpu_runner.MIN_NUM_SEQS`).
 _MIN_REQ_BUCKET = 8
@@ -1446,10 +1445,9 @@ class UniversalVllmExportableLLM(api.ExportableTextOnlyLLM):
             != 1
         ):
             return []
-        # The runner's specs: each layer's own `get_kv_cache_spec` (or
-        # `get_kv_cache_config` on newer vLLM), normalized to the TPU page
-        # geometry (`KVCacheManager.get_kv_cache_spec`), so the export groups
-        # the layers exactly as serving does.
+        # The runner's specs: each layer's own `get_kv_cache_spec`, normalized to
+        # the TPU page geometry (`KVCacheManager.get_kv_cache_spec`), so the export
+        # groups the layers exactly as serving does.
         from vllm.config import set_current_vllm_config
 
         specs: dict[str, Any] = {}
@@ -1457,7 +1455,7 @@ class UniversalVllmExportableLLM(api.ExportableTextOnlyLLM):
         # in the runner.
         with set_current_vllm_config(self._vllm_config):
             for name, layer in named_layers:
-                spec = get_layer_kv_cache_entry(layer, self._vllm_config)
+                spec = layer.get_kv_cache_spec(self._vllm_config)
                 if spec is None or not (
                     is_full_attention_entry(spec) or is_sliding_window_entry(spec)
                 ):

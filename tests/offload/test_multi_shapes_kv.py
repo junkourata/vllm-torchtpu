@@ -332,6 +332,68 @@ def test_resolve_kernel_geometry_rejects_heterogeneous_single_group():
         raiden_store.resolve_kernel_geometry(SimpleNamespace(), cfg)
 
 
+def test_resolve_attention_geometry_rejects_heterogeneous_hybrid_attention_group():
+    """Multi-group hybrid resolution must check every attention leaf in every
+    group, not only each group's representative spec."""
+    from vllm.v1.kv_cache_interface import (
+        FullAttentionSpec,
+        KVCacheConfig,
+        KVCacheGroupSpec,
+        MambaSpec,
+        UniformTypeKVCacheSpecs,
+    )
+
+    spec_a = FullAttentionSpec(
+        block_size=16, num_kv_heads=2, head_size=64, dtype=torch.bfloat16
+    )
+    spec_b = FullAttentionSpec(
+        block_size=16, num_kv_heads=2, head_size=128, dtype=torch.bfloat16
+    )
+    page_bytes = max(spec_a.page_size_bytes, spec_b.page_size_bytes)
+    spec_a = FullAttentionSpec(
+        block_size=16,
+        num_kv_heads=2,
+        head_size=64,
+        dtype=torch.bfloat16,
+        page_size_padded=page_bytes,
+    )
+    spec_b = FullAttentionSpec(
+        block_size=16,
+        num_kv_heads=2,
+        head_size=128,
+        dtype=torch.bfloat16,
+        page_size_padded=page_bytes,
+    )
+    mamba = MambaSpec(
+        block_size=16,
+        shapes=((2, 8),),
+        dtypes=(torch.bfloat16,),
+        page_size_padded=page_bytes,
+    )
+    cfg = KVCacheConfig(
+        num_blocks=4,
+        kv_cache_tensors=[],
+        kv_cache_groups=[
+            KVCacheGroupSpec(
+                layer_names=["attn.0", "attn.1"],
+                kv_cache_spec=UniformTypeKVCacheSpecs(
+                    block_size=16,
+                    kv_cache_specs={"attn.0": spec_a, "attn.1": spec_b},
+                ),
+            ),
+            KVCacheGroupSpec(layer_names=["mamba.0"], kv_cache_spec=mamba),
+        ],
+    )
+    with (
+        patch(
+            "vllm_torchtpu.platforms.tpu_block_size_utils.unified_kv_layout_enabled",
+            return_value=True,
+        ),
+        pytest.raises(AssertionError, match="disagree on geometry"),
+    ):
+        raiden_store.resolve_attention_geometry(SimpleNamespace(), cfg)
+
+
 @pytest.mark.parametrize("layout", _MULTI_SHAPES_LAYOUTS)
 def test_geometry_on_worker_and_flattened_scheduler_config(layout):
     worker = _LAYOUTS[layout]

@@ -93,8 +93,10 @@ from vllm.config import VllmConfig
 from vllm.utils.network_utils import is_valid_ipv6_address, join_host_port
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
+    FullAttentionSpec,
     KVCacheConfig,
     MLAAttentionSpec,
+    SlidingWindowMLASpec,
 )
 from vllm.v1.kv_offload.base import (
     CanonicalKVCaches,
@@ -119,10 +121,14 @@ from vllm.v1.metrics.cache_hit_source import CacheHitSource
 
 from vllm_torchtpu import envs, rope_in_graph_flag
 from vllm_torchtpu.block_major_pool import unified_block_major_enabled
-from vllm_torchtpu.kv_cache_compat import (
-    FullAttentionSpec,
+from vllm_torchtpu.logger import init_logger
+from vllm_torchtpu.offload.block_major_layout import (
+    BlockMajorContract,
+    resolve_block_major_contract,
+)
+from vllm_torchtpu.offload.metrics import SubBlockSourceCounts
+from vllm_torchtpu.runner.kv_cache_compat import (
     KVCacheLayerEntry,
-    SlidingWindowMLASpec,
     get_sliding_window,
     group_block_size,
     group_layer_page_size_bytes,
@@ -136,12 +142,6 @@ from vllm_torchtpu.kv_cache_compat import (
     iter_leaf_specs,
     unwrap_layer_spec,
 )
-from vllm_torchtpu.logger import init_logger
-from vllm_torchtpu.offload.block_major_layout import (
-    BlockMajorContract,
-    resolve_block_major_contract,
-)
-from vllm_torchtpu.offload.metrics import SubBlockSourceCounts
 
 if TYPE_CHECKING:
     import torch
@@ -308,9 +308,7 @@ def iter_leaf_kv_cache_specs(kv_cache_spec):
 def _is_mla_family_leaf(leaf: KVCacheLayerEntry) -> bool:
     """Return True if `leaf` is an MLA or sliding-window MLA cache entry."""
     spec = unwrap_layer_spec(leaf)
-    if isinstance(spec, MLAAttentionSpec):
-        return True
-    return SlidingWindowMLASpec is not None and isinstance(spec, SlidingWindowMLASpec)
+    return isinstance(spec, (MLAAttentionSpec, SlidingWindowMLASpec))
 
 
 def _attention_geometry_key(spec: Any) -> tuple[Any, ...]:
@@ -2050,18 +2048,23 @@ def resolve_attention_geometry(
             "TPURaidenOffloadingConnector: hybrid models require the unified "
             "block pool (TPU_VLLM_ENABLE_UNIFIED_BLOCK_POOL=1)"
         )
-        attn_specs = [
-            rep
-            for g in groups
-            if isinstance(rep := group_representative_spec(g), AttentionSpec)
-        ]
-        assert attn_specs, (
+        attn_leaves: list[AttentionSpec] = []
+        for g in groups:
+            leaves = iter_leaf_specs(g)
+            if any(isinstance(leaf, AttentionSpec) for leaf in leaves):
+                for leaf in leaves:
+                    assert isinstance(leaf, AttentionSpec), (
+                        "TPURaidenOffloadingConnector: attention group contains "
+                        f"non-attention leaf {type(leaf).__name__}"
+                    )
+                    attn_leaves.append(leaf)
+        assert attn_leaves, (
             "TPURaidenOffloadingConnector: hybrid model has no attention KV group"
         )
-        spec0 = attn_specs[0]
+        spec0 = attn_leaves[0]
         assert all(
             _attention_geometry_key(s) == _attention_geometry_key(spec0)
-            for s in attn_specs
+            for s in attn_leaves
         ), "TPURaidenOffloadingConnector: attention groups disagree on geometry"
         # Ensure all groups share the unified pool's padded page size.
         assert all(
@@ -2126,7 +2129,7 @@ def _iter_named_kv_leaves(
             if (
                 isinstance(leaf, AttentionSpec)
                 and not isinstance(leaf, MLAAttentionSpec)
-                and (FullAttentionSpec is None or isinstance(leaf, FullAttentionSpec))
+                and isinstance(leaf, FullAttentionSpec)
             ):
                 yield name, leaf
 

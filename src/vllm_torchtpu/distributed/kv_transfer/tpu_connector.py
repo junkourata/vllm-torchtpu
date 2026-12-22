@@ -94,7 +94,8 @@ from vllm_torchtpu.kernels.gdn.head_geometry import (
     GdnHeadGeometry,
     derive_gdn_head_geometry,
 )
-from vllm_torchtpu.kv_cache_compat import (
+from vllm_torchtpu.logger import init_logger
+from vllm_torchtpu.runner.kv_cache_compat import (
     KVCacheGroupEntry,
     KVCacheLayerEntry,
     get_mamba_num_speculative_blocks,
@@ -102,7 +103,6 @@ from vllm_torchtpu.kv_cache_compat import (
     group_block_size,
     is_mamba_entry,
 )
-from vllm_torchtpu.logger import init_logger
 from vllm_torchtpu.runner.tpu_runner import TPUModelRunner
 from vllm_torchtpu.utils import synchronize_tensors
 

@@ -16,8 +16,8 @@ import pytest
 import torch
 from runner_input_test_utils import _BlockTable, _make_runner, _scheduler_output
 
-from vllm_torchtpu.kv_cache_compat import group_max_num_blocks_per_req
 from vllm_torchtpu.layers.adapter.attention import PallasAttentionBackend
+from vllm_torchtpu.runner.kv_cache_compat import group_max_num_blocks_per_req
 from vllm_torchtpu.runner.tpu_runner import TPUModelRunner
 
 

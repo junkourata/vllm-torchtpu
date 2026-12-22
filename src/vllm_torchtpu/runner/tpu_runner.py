@@ -115,17 +115,6 @@ from vllm_torchtpu.gdn_pool_layout import (
 from vllm_torchtpu.kernels.experimental.batched_rpa import configs as rpa_configs
 from vllm_torchtpu.kernels.experimental.batched_rpa import wrapper as rpa_batched
 from vllm_torchtpu.kernels.mla import dispatch as mla_dispatch
-from vllm_torchtpu.kv_cache_compat import (
-    KVCacheGroupEntry,
-    KVCacheLayerEntry,
-    get_mamba_num_prefill_checkpoint_blocks,
-    get_mamba_prefill_checkpoint_alignment,
-    group_block_size,
-    group_layer_page_size_bytes,
-    group_max_num_blocks_per_req,
-    group_representative_spec,
-    is_mamba_entry,
-)
 from vllm_torchtpu.layers.adapter import (
     dp_vocab_parallel,
     expert_placement,
@@ -216,6 +205,17 @@ from vllm_torchtpu.runner import min_tokens as min_tokens_mask
 from vllm_torchtpu.runner import repetition_penalty as repetition_penalty_tracker
 from vllm_torchtpu.runner import utils as runner_utils
 from vllm_torchtpu.runner.kernel_block_table import install_kernel_block_tables
+from vllm_torchtpu.runner.kv_cache_compat import (
+    KVCacheGroupEntry,
+    KVCacheLayerEntry,
+    get_mamba_num_prefill_checkpoint_blocks,
+    get_mamba_prefill_checkpoint_alignment,
+    group_block_size,
+    group_layer_page_size_bytes,
+    group_max_num_blocks_per_req,
+    group_representative_spec,
+    is_mamba_entry,
+)
 from vllm_torchtpu.runner.kv_cache_manager import KVCacheManager
 from vllm_torchtpu.runner.mm_encoder_manager import (
     MMEncoderManager,
@@ -2247,9 +2247,6 @@ class TPUModelRunner(GPUModelRunner):
 
     # KV-cache spec derivation, sizing and allocation live on
     # `self.kv_cache_manager` now; these forward the runner's existing callers.
-    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerEntry]:
-        return self.get_kv_cache_spec()
-
     def get_kv_cache_spec(self) -> dict[str, KVCacheLayerEntry]:
         if self.pcp_manager is not None:
             # After the model is built, before any compile.

@@ -507,7 +507,12 @@ def _group_spec_for_layer(kv_cache_groups: Sequence[Any], layer_name: str) -> An
         if layer_name in group.layer_names:
             if isinstance(group, _HasKVCacheSpecs):
                 specs = group.kv_cache_specs
-                return specs.get(layer_name, next(iter(specs.values())))
+                if layer_name not in specs:
+                    raise ManifestError(
+                        f"layer {layer_name} is missing from its cache group's "
+                        f"spec map (has {sorted(specs)})"
+                    )
+                return specs[layer_name]
             return group.kv_cache_spec
     raise ManifestError(f"layer {layer_name} is in no kv cache group")
 
