@@ -50,7 +50,7 @@ Tier-1 in-graph RoPE (on by default; opt out via
   ``rope_in_graph.rope_class_registry``, mix in ``Tier1InGraphRopeMixin``,
   installing a 0-row ``_compute_cos_sin_cache`` stub + ``RopeInGraphSpec`` at
   ``__init__`` so ``load_model()`` allocates 0 B peak and steady-state HBM.
-* Without it, all ``Tpu*`` classes keep upstream
+* When opted out (``tpu_rope_in_graph: false``), all ``Tpu*`` classes keep upstream
   ``_compute_cos_sin_cache()`` and FP32 table-gather rotation (with NeoX
   trailing-identity compaction on static classes), matching legacy execution.
 """

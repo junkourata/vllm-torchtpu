@@ -183,7 +183,7 @@ Both are off by default; set both (`--additional-config '{"tpu_moe_topk_weights_
 
 On the default path, `Phi3LongRoPEScaledRotaryEmbedding` builds a table at load time before the post-load Tier-2 sweep. Non-power-of-two `LinearScalingRotaryEmbedding`, unmapped `mrope_section` M-RoPE configs, and out-of-scope rotary classes (`FourierRotaryEmbedding`, `Llama4VisionRotaryEmbedding`, `DualChunkRotaryEmbedding`) fall back to the precomputed table.
 
-TPU compile cache keys hash the resolved boolean (`rope_in_graph`) in `compute_tpu_compilation_hash`, so pre-flip caches built with an omitted key are invalidated automatically and dropping an explicit `"tpu_rope_in_graph": true` keeps the same compile cache.
+TPU compile cache keys hash the resolved boolean (`rope_in_graph`) in `compute_tpu_compilation_hash`. Adding it invalidates every compile cache built before this change (including ones with an explicit `"tpu_rope_in_graph": true`); afterwards, an omitted key and an explicit `true` share one cache.
 
 The in-graph `cos`/`sin` are not bit-identical to the table, and K is rotated before the KV cache stores it. Instances that exchange KV pages (disaggregated prefill/decode, KV transfer) must therefore use the same value, and the Raiden layout fingerprint includes the switch so prefill and decode peers must be upgraded together. The Raiden offload namespace is salted when in-graph RoPE is on, so instances that share a global registry or a storage tier never load pages stored in the other mode; offload caches written with the table are not reused after the default changes.
 

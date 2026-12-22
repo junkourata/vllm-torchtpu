@@ -603,8 +603,8 @@ def compute_tpu_compilation_hash(
         # are hashed only through the outcome, so changing one of them without
         # flipping the gate keeps the cache.
         "gdn_prefill_checkpoint": prefill_checkpoint_enabled(vllm_config),
-        # Resolved bool for `tpu_rope_in_graph` (raw key stripped in
-        # HASH_IGNORED_ADDITIONAL_CONFIG_KEYS) so `{}` and `{..., True}` share caches.
+        # Resolved bool (raw key stripped in HASH_IGNORED_ADDITIONAL_CONFIG_KEYS)
+        # so `{}` and `{"tpu_rope_in_graph": true}` share caches.
         "rope_in_graph": rope_in_graph_flag.in_graph_enabled(vllm_config),
         "scheduler": {
             "max_model_len": vllm_config.model_config.max_model_len,

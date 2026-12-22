@@ -293,30 +293,8 @@ def test_vocab_parallel_sampling_setting_reuses_compile_cache(patched_compile_fa
 
 def test_rope_in_graph_combined_compile_key(patched_compile_factors, monkeypatch):
     """Raw key is stripped from VllmConfig; resolved bool enters TPU hash."""
+    from tests.compilation.test_tpu_compiler import TestTpuCompilerCache
     from vllm_torchtpu.compilation import tpu_compiler
-
-    def _cfg(extra: dict[str, object]):
-        cfg = _StubVllmConfig(extra)
-        cfg.cache_config = SimpleNamespace(
-            resolved_gpu_memory_utilization=0.9,
-            num_gpu_blocks=1024,
-            num_gpu_blocks_override=None,
-            mamba_cache_mode="none",
-            mamba_block_size=3072,
-            prefix_match_unit=None,
-        )
-        cfg.model_config = SimpleNamespace(
-            max_model_len=4096, architecture="Qwen3_5MoeForCausalLM"
-        )
-        cfg.scheduler_config = SimpleNamespace(
-            max_num_batched_tokens=2048, max_num_seqs=16
-        )
-        cfg.parallel_config = SimpleNamespace(
-            data_parallel_size=1,
-            decode_context_parallel_size=1,
-            prefill_context_parallel_size=1,
-        )
-        return cfg
 
     baseline = patched_compile_factors(_StubVllmConfig({}))
     for val in (True, False):
@@ -325,12 +303,15 @@ def test_rope_in_graph_combined_compile_key(patched_compile_factors, monkeypatch
             == baseline
         )
 
-    monkeypatch.setattr(tpu_compiler, "_iter_runtime_cache_key_files", lambda: [])
+    monkeypatch.setattr(
+        tpu_compiler, "_iter_runtime_cache_key_files", lambda _repo_root: []
+    )
 
     def _combined(extra: dict[str, object]):
+        tpu_cfg = TestTpuCompilerCache._config(additional_config=extra)
         return (
             patched_compile_factors(_StubVllmConfig(extra)),
-            tpu_compiler.compute_tpu_compilation_hash(_cfg(extra)),
+            tpu_compiler.compute_tpu_compilation_hash(tpu_cfg),
         )
 
     default_key = _combined({})
