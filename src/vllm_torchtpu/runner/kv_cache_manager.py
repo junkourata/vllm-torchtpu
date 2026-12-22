@@ -70,11 +70,12 @@ from vllm_torchtpu.block_major_pool import (
 from vllm_torchtpu.core.kv_cache_compat import (
     KVCacheLayerEntry,
     group_block_size,
+    group_leaf_specs,
     group_named_specs,
+    group_representative_entry,
     group_representative_spec,
     group_spec_for_builder,
     is_full_attention_entry,
-    iter_leaf_specs,
     make_full_attention_entry,
     make_mla_entry,
     make_sliding_window_entry,
@@ -934,7 +935,7 @@ class KVCacheManager:
             return kv_cache_specs
         native_pages = {}
         for group in groups:
-            leaves = iter_leaf_specs(group)
+            leaves = group_leaf_specs(group)
             assert leaves and all(isinstance(leaf, AttentionSpec) for leaf in leaves), (
                 "Pure-attention HMA groups must contain only attention specs",
                 leaves,
@@ -1787,10 +1788,9 @@ class KVCacheManager:
         for gid, group in enumerate(kv_cache_config.kv_cache_groups):
             layer_names = list(group.layer_names)
             builder_spec = group_spec_for_builder(group)
-            rep_spec = group_representative_spec(group)
             backend = self.runner._resolve_tpu_group_backend(layer_names, builder_spec)
-            if isinstance(rep_spec, AttentionSpec) and self.runner.use_spmd:
-                num_kv_heads = rep_spec.num_kv_heads
+            if isinstance(builder_spec, AttentionSpec) and self.runner.use_spmd:
+                num_kv_heads = builder_spec.num_kv_heads
                 parallel_config = self.runner.parallel_config
                 tp_size = parallel_config.tensor_parallel_size
                 assert num_kv_heads % tp_size == 0, (
@@ -1838,7 +1838,9 @@ class KVCacheManager:
                     kv_cache_group = kv_cache_config.kv_cache_groups[
                         group.kv_cache_group_id
                     ]
-                    if is_full_attention_entry(kv_cache_group):
+                    if is_full_attention_entry(
+                        group_representative_entry(kv_cache_group)
+                    ):
                         # The schedule check sizes the batched kernel's
                         # table from this group's page size and block
                         # table width.
@@ -2219,9 +2221,6 @@ class KVCacheManager:
         # was allocated (compact `_mamba_num_blocks`, or uniform `num_blocks`).
         allocated_mamba_num_blocks: int | None = None
 
-        def _per_layer_spec(layer_name: str) -> KVCacheSpec:
-            return layer_name_to_spec[layer_name]
-
         forward_context = (
             self.runner.vllm_config.compilation_config.static_forward_context
         )
@@ -2343,10 +2342,15 @@ class KVCacheManager:
             )
 
         if _is_ds_v41:
-            self.ds_v41.initialize_kv_cache(kv_cache_config, _per_layer_spec, kv_caches)
+            self.ds_v41.initialize_kv_cache(
+                kv_cache_config, layer_name_to_spec.__getitem__, kv_caches
+            )
         elif _is_ds_v4:
             self.ds_v4._initialize_ds_v4_kv_cache(
-                kv_cache_config, _per_layer_spec, kv_caches, kv_cache_config.num_blocks
+                kv_cache_config,
+                layer_name_to_spec.__getitem__,
+                kv_caches,
+                kv_cache_config.num_blocks,
             )
 
         # Pure-attention HMA groups overlay native placement regions. The
@@ -2414,7 +2418,7 @@ class KVCacheManager:
                         tensor.block_stride,
                     )
                     region_specs.setdefault(region, []).append(
-                        (name, _per_layer_spec(name))
+                        (name, layer_name_to_spec[name])
                     )
             forward_context = (
                 self.runner.vllm_config.compilation_config.static_forward_context
@@ -2471,7 +2475,7 @@ class KVCacheManager:
             # use the scheduler's block count and the normalized page geometry.
             num_blocks = kv_cache_config.num_blocks
             for layer_index, layer_name in enumerate(kv_cache_tensor.layers):
-                kv_cache_spec = _per_layer_spec(layer_name)
+                kv_cache_spec = layer_name_to_spec[layer_name]
                 region = (
                     kv_cache_tensor.offset + layer_index * kv_cache_tensor.layer_stride,
                     kv_cache_tensor.block_stride,
@@ -2633,7 +2637,7 @@ class KVCacheManager:
                 kv_caches,
                 kv_cache_config.kv_cache_tensors,
                 kv_cache_config.num_blocks,
-                _per_layer_spec,
+                layer_name_to_spec.__getitem__,
             )
 
         # Use tpu_bind_kv_cache to bind KV caches to attention layers using layer names

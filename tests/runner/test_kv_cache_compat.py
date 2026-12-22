@@ -134,8 +134,28 @@ def test_group_page_sizes_and_raiden_helpers(monkeypatch):
     grp_fa = _make_kv_cache_group(["l0", "l1"], fa)
     assert kcc.group_block_size(grp_fa) == 16
     assert kcc.group_layer_page_size_bytes(grp_fa) == per_layer
-    assert kcc.group_total_page_size_bytes(grp_fa) == 2 * per_layer
     assert kcc.group_spec_kind(grp_fa) is KVCacheSpecKind.FULL_ATTENTION
+
+    fa_wide = kcc.make_full_attention_entry(
+        block_size=16, num_kv_heads=8, head_size=128, dtype=torch.bfloat16
+    )
+    wide_per_layer = kcc.unwrap_layer_spec(fa_wide).page_size_bytes
+    grp_uniform = _make_kv_cache_group(
+        ["u0", "u1"],
+        {
+            "u0": kcc.make_full_attention_entry(
+                block_size=16,
+                num_kv_heads=4,
+                head_size=128,
+                dtype=torch.bfloat16,
+                page_size_padded=wide_per_layer,
+            ),
+            "u1": fa_wide,
+        },
+    )
+    assert len(kcc.group_leaf_specs(grp_uniform)) == 2
+    assert kcc.group_layer_page_size_bytes(grp_uniform) == wide_per_layer
+    assert set(kcc.group_named_specs(grp_uniform)) == {"u0", "u1"}
 
     mla = kcc.make_mla_entry(
         block_size=16, num_kv_heads=1, head_size=576, dtype=torch.bfloat16
@@ -185,10 +205,11 @@ def test_group_page_sizes_and_raiden_helpers(monkeypatch):
         prefill_checkpoint_alignment=64,
     )
     grp_mamba = _make_kv_cache_group(["g0"], mamba_spec)
-    assert kcc.is_mamba_entry(grp_mamba)
-    assert kcc.get_mamba_num_speculative_blocks(grp_mamba) == 2
-    assert kcc.get_mamba_num_prefill_checkpoint_blocks(grp_mamba) == 3
-    assert kcc.get_mamba_prefill_checkpoint_alignment(grp_mamba) == 64
+    mamba_entry = kcc.group_representative_entry(grp_mamba)
+    assert kcc.is_mamba_entry(mamba_entry)
+    assert kcc.get_mamba_num_speculative_blocks(mamba_entry) == 2
+    assert kcc.get_mamba_num_prefill_checkpoint_blocks(mamba_entry) == 3
+    assert kcc.get_mamba_prefill_checkpoint_alignment(mamba_entry) == 64
 
     dummy_vcfg = SimpleNamespace(
         parallel_config=SimpleNamespace(decode_context_parallel_size=1),

@@ -72,10 +72,10 @@ from vllm_torchtpu import envs as tpu_envs
 from vllm_torchtpu import rope_in_graph_flag
 from vllm_torchtpu.core.kv_cache_compat import (
     KVCacheGroupEntry,
-    KVCacheLayerEntry,
     get_mamba_num_speculative_blocks,
     get_sliding_window,
     group_block_size,
+    group_representative_entry,
     is_mamba_entry,
 )
 from vllm_torchtpu.distributed.kv_transfer.connector_metadata import (
@@ -297,11 +297,9 @@ def _stage3_recycled_transfer_pages(
     )
 
 
-def _stage3_group_window_tokens(
-    group_or_spec: KVCacheGroupEntry | KVCacheLayerEntry,
-) -> int | None:
+def _stage3_group_window_tokens(group: KVCacheGroupEntry) -> int | None:
     """The sliding window of a cache group, or None if it is full attention."""
-    window = get_sliding_window(group_or_spec)
+    window = get_sliding_window(group_representative_entry(group))
     return int(window) if window else None
 
 
@@ -332,7 +330,7 @@ def _stage3_transfer_groups(
             window_tokens=_stage3_group_window_tokens(group),
         )
         for index, group in enumerate(kv_cache_groups)
-        if not is_mamba_entry(group)
+        if not is_mamba_entry(group_representative_entry(group))
     )
     if not groups:
         raise ValueError(
@@ -740,9 +738,10 @@ class TPURaidenConnector(KVConnectorBase_V1, SupportsHMA):
         self._stage3_mamba_group_indices: list[int] = []
         speculative_depths: set[int] = set()
         for index, group in enumerate(kv_cache_config.kv_cache_groups):
-            if is_mamba_entry(group):
+            entry = group_representative_entry(group)
+            if is_mamba_entry(entry):
                 self._stage3_mamba_group_indices.append(index)
-                speculative_depths.add(get_mamba_num_speculative_blocks(group))
+                speculative_depths.add(get_mamba_num_speculative_blocks(entry))
         assert len(speculative_depths) <= 1, (
             "Stage-3 requires a uniform speculative depth across Mamba "
             f"KV cache groups: depths={speculative_depths}"
@@ -2324,7 +2323,7 @@ class TPURaidenConnectorWorker:
         group_ordinals: dict[str, int] = {}
         ordinal = 0
         for group in kv_cache_groups:
-            if not is_mamba_entry(group):
+            if not is_mamba_entry(group_representative_entry(group)):
                 continue
             for layer_name in group.layer_names:
                 group_ordinals[layer_name] = ordinal

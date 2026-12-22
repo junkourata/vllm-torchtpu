@@ -99,6 +99,7 @@ from vllm_torchtpu.core.kv_cache_compat import (
     group_block_size,
     group_layer_page_size_bytes,
     group_max_num_blocks_per_req,
+    group_representative_entry,
     group_representative_spec,
     is_mamba_entry,
 )
@@ -2305,13 +2306,17 @@ class TPUModelRunner(GPUModelRunner):
         ckpt_groups = [
             group
             for group in kv_cache_config.kv_cache_groups
-            if is_mamba_entry(group)
-            and get_mamba_num_prefill_checkpoint_blocks(group) > 0
+            if is_mamba_entry(group_representative_entry(group))
+            and get_mamba_num_prefill_checkpoint_blocks(
+                group_representative_entry(group)
+            )
+            > 0
         ]
         if not ckpt_groups:
             return
         alignments = {
-            get_mamba_prefill_checkpoint_alignment(group) for group in ckpt_groups
+            get_mamba_prefill_checkpoint_alignment(group_representative_entry(group))
+            for group in ckpt_groups
         }
         block_sizes = {group_block_size(group) for group in ckpt_groups}
         if len(alignments) != 1 or len(block_sizes) != 1:
@@ -2479,7 +2484,7 @@ class TPUModelRunner(GPUModelRunner):
         state_block_size: int | None = None
         manager_page_bytes: int | None = None
         for gid, group in enumerate(kv_cache_config.kv_cache_groups):
-            if not is_mamba_entry(group):
+            if not is_mamba_entry(group_representative_entry(group)):
                 continue
             raws: list[torch.Tensor] = []
             seen: set[int] = set()

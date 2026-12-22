@@ -20,14 +20,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Any, Protocol, TypeGuard, cast, runtime_checkable
+from typing import Any, Protocol, TypeGuard, cast
 
 import torch
 from vllm.config import VllmConfig
 from vllm.v1.kv_cache_interface import (
     EncoderOnlyAttentionSpec,
     FullAttentionSpec,
-    KVCacheGroupSpec,
     KVCacheSpec,
     KVCacheSpecKind,
     MambaSpec,
@@ -48,24 +47,8 @@ class KVCacheGroupSpecLike(Protocol):
     def kv_cache_spec(self) -> KVCacheSpec: ...
 
 
-@runtime_checkable
-class SpecWrapperLike(Protocol):
-    """Structural contract for objects wrapping a `kv_cache_spec`."""
-
-    @property
-    def kv_cache_spec(self) -> KVCacheSpec: ...
-
-
 type KVCacheLayerEntry = KVCacheSpec
 type KVCacheGroupEntry = KVCacheGroupSpecLike
-type KVCachePolicySubject = KVCacheLayerEntry | KVCacheGroupEntry | SpecWrapperLike
-
-
-def _is_group_with_spec(obj: object) -> TypeGuard[KVCacheGroupSpecLike]:
-    """Return True for a `KVCacheGroupSpec` or duck-typed group wrapper."""
-    if isinstance(obj, KVCacheGroupSpec):
-        return True
-    return not isinstance(obj, KVCacheSpec) and isinstance(obj, SpecWrapperLike)
 
 
 def is_uniform_type_spec(spec: object) -> TypeGuard[UniformTypeKVCacheSpecs]:
@@ -89,23 +72,24 @@ def mark_entry_as_draft[T: KVCacheLayerEntry](entry: T) -> T:
     return cast(T, replace(cast(Any, entry), is_draft=True))
 
 
-def iter_leaf_entries(
-    spec_or_group: KVCachePolicySubject,
-) -> tuple[KVCacheLayerEntry, ...]:
-    """Return all per-layer entries inside a group or spec."""
-    return iter_leaf_specs(spec_or_group)
-
-
-def iter_leaf_specs(spec_or_group: KVCachePolicySubject) -> tuple[KVCacheSpec, ...]:
-    """Return all leaf `KVCacheSpec`s inside a group or spec."""
-    if _is_group_with_spec(spec_or_group):
-        return iter_leaf_specs(spec_or_group.kv_cache_spec)
-    if is_uniform_type_spec(spec_or_group):
+def iter_leaf_specs(spec: KVCacheLayerEntry) -> tuple[KVCacheSpec, ...]:
+    """Return all leaf `KVCacheSpec`s inside a `KVCacheSpec`."""
+    if is_uniform_type_spec(spec):
         leaves: list[KVCacheSpec] = []
-        for child in spec_or_group.kv_cache_specs.values():
+        for child in spec.kv_cache_specs.values():
             leaves.extend(iter_leaf_specs(child))
         return tuple(leaves)
-    return (cast(KVCacheSpec, spec_or_group),)
+    return (spec,)
+
+
+def group_leaf_specs(group: KVCacheGroupEntry) -> tuple[KVCacheSpec, ...]:
+    """Return all leaf `KVCacheSpec`s inside a KV cache group."""
+    return iter_leaf_specs(group.kv_cache_spec)
+
+
+def group_leaf_entries(group: KVCacheGroupEntry) -> tuple[KVCacheLayerEntry, ...]:
+    """Return all per-layer entries inside a KV cache group."""
+    return group_leaf_specs(group)
 
 
 def group_named_specs(group: KVCacheGroupEntry) -> dict[str, KVCacheSpec]:
@@ -122,6 +106,11 @@ def group_representative_spec(group: KVCacheGroupEntry) -> KVCacheSpec:
     if is_uniform_type_spec(spec):
         return spec.first_spec
     return spec
+
+
+def group_representative_entry(group: KVCacheGroupEntry) -> KVCacheLayerEntry:
+    """Return one representative layer entry for `group`."""
+    return group_representative_spec(group)
 
 
 def group_spec_for_builder(group: KVCacheGroupEntry) -> KVCacheSpec:
@@ -143,31 +132,21 @@ def group_layer_page_size_bytes(group: KVCacheGroupEntry) -> int:
     return max(int(s.page_size_bytes) for s in leaves)
 
 
-def group_total_page_size_bytes(group: KVCacheGroupEntry) -> int:
-    """Return the total bytes per block across all layers in `group`."""
-    spec = group.kv_cache_spec
-    if is_uniform_type_spec(spec):
-        return int(spec.page_size_bytes)
-    return int(spec.page_size_bytes) * len(group.layer_names)
+def _representative_leaf_spec(entry: KVCacheLayerEntry) -> KVCacheSpec:
+    """Return one leaf `KVCacheSpec` from a layer entry."""
+    if is_uniform_type_spec(entry):
+        return entry.first_spec
+    return entry
 
 
-def _representative_leaf_spec(entry_or_group: KVCachePolicySubject) -> KVCacheSpec:
-    """Return one leaf `KVCacheSpec` from a group or spec."""
-    if _is_group_with_spec(entry_or_group):
-        return group_representative_spec(entry_or_group)
-    if is_uniform_type_spec(entry_or_group):
-        return entry_or_group.first_spec
-    return cast(KVCacheSpec, entry_or_group)
+def is_full_attention_entry(entry: KVCacheLayerEntry) -> bool:
+    """Return True if `entry` uses full-attention allocation policy."""
+    return isinstance(_representative_leaf_spec(entry), FullAttentionSpec)
 
 
-def is_full_attention_entry(entry_or_group: KVCachePolicySubject) -> bool:
-    """Return True if `entry_or_group` uses full-attention allocation policy."""
-    return isinstance(_representative_leaf_spec(entry_or_group), FullAttentionSpec)
-
-
-def is_exact_full_attention_entry(entry_or_group: KVCachePolicySubject) -> bool:
+def is_exact_full_attention_entry(entry: KVCacheLayerEntry) -> bool:
     """Return True for plain (non-MLA, non-SWA, non-chunked) full attention."""
-    spec = _representative_leaf_spec(entry_or_group)
+    spec = _representative_leaf_spec(entry)
     return (
         type(spec) is FullAttentionSpec
         and spec.sliding_window is None
@@ -175,27 +154,25 @@ def is_exact_full_attention_entry(entry_or_group: KVCachePolicySubject) -> bool:
     )
 
 
-def is_sliding_window_entry(entry_or_group: KVCachePolicySubject) -> bool:
-    """Return True if `entry_or_group` uses sliding-window allocation policy."""
-    return isinstance(_representative_leaf_spec(entry_or_group), SlidingWindowSpec)
+def is_sliding_window_entry(entry: KVCacheLayerEntry) -> bool:
+    """Return True if `entry` uses sliding-window allocation policy."""
+    return isinstance(_representative_leaf_spec(entry), SlidingWindowSpec)
 
 
-def is_encoder_only_spec(spec_or_group: KVCachePolicySubject) -> bool:
+def is_encoder_only_spec(spec: KVCacheLayerEntry) -> bool:
     """Return True for `EncoderOnlyAttentionSpec`."""
-    return isinstance(
-        _representative_leaf_spec(spec_or_group), EncoderOnlyAttentionSpec
-    )
+    return isinstance(_representative_leaf_spec(spec), EncoderOnlyAttentionSpec)
 
 
-def is_mamba_entry(entry_or_group: KVCachePolicySubject) -> bool:
-    """Return True if `entry_or_group` represents a Mamba/GDN/KDA state cache."""
-    leaves = iter_leaf_specs(entry_or_group)
+def is_mamba_entry(entry: KVCacheLayerEntry) -> bool:
+    """Return True if `entry` represents a Mamba/GDN/KDA state cache."""
+    leaves = iter_leaf_specs(entry)
     return bool(leaves) and isinstance(leaves[0], MambaSpec)
 
 
-def get_sliding_window(entry_or_group: KVCachePolicySubject) -> int | None:
-    """Return the sliding window size for a group or spec."""
-    leaves = iter_leaf_specs(entry_or_group)
+def get_sliding_window(entry: KVCacheLayerEntry) -> int | None:
+    """Return the sliding window size for a layer entry."""
+    leaves = iter_leaf_specs(entry)
     if not leaves:
         return None
     leaf = leaves[0]
@@ -206,49 +183,42 @@ def get_sliding_window(entry_or_group: KVCachePolicySubject) -> int | None:
     return None
 
 
-def get_mamba_num_speculative_blocks(entry_or_group: KVCachePolicySubject) -> int:
-    """Return the number of speculative Mamba blocks for a group or layer."""
-    leaves = iter_leaf_specs(entry_or_group)
+def get_mamba_num_speculative_blocks(entry: KVCacheLayerEntry) -> int:
+    """Return the number of speculative Mamba blocks for a layer entry."""
+    leaves = iter_leaf_specs(entry)
     if not leaves or not isinstance(leaves[0], MambaSpec):
         return 0
     return int(leaves[0].num_speculative_blocks)
 
 
-def get_mamba_num_prefill_checkpoint_blocks(
-    entry_or_group: KVCachePolicySubject,
-) -> int:
-    """Return the number of prefill checkpoint blocks for a Mamba group/layer."""
-    leaves = iter_leaf_specs(entry_or_group)
+def get_mamba_num_prefill_checkpoint_blocks(entry: KVCacheLayerEntry) -> int:
+    """Return the number of prefill checkpoint blocks for a Mamba layer entry."""
+    leaves = iter_leaf_specs(entry)
     if not leaves or not isinstance(leaves[0], MambaSpec):
         return 0
     return int(leaves[0].num_prefill_checkpoint_blocks)
 
 
-def get_mamba_prefill_checkpoint_alignment(
-    entry_or_group: KVCachePolicySubject,
-) -> int | None:
-    """Return the prefill checkpoint alignment for a Mamba group or layer."""
-    leaves = iter_leaf_specs(entry_or_group)
+def get_mamba_prefill_checkpoint_alignment(entry: KVCacheLayerEntry) -> int | None:
+    """Return the prefill checkpoint alignment for a Mamba layer entry."""
+    leaves = iter_leaf_specs(entry)
     if not leaves or not isinstance(leaves[0], MambaSpec):
         return None
     return leaves[0].prefill_checkpoint_alignment
 
 
 def group_max_num_blocks_per_req(
-    group_or_spec: KVCacheGroupEntry | KVCacheLayerEntry,
+    group: KVCacheGroupEntry,
     vllm_config: VllmConfig,
     max_len: int | None = None,
 ) -> int:
-    """Return max block-table entries per request for a group or spec."""
+    """Return max block-table entries per request for a KV cache group."""
     resolved_max_len = (
         vllm_config.model_config.max_model_len if max_len is None else max_len
     )
-    spec = (
-        group_or_spec.kv_cache_spec
-        if _is_group_with_spec(group_or_spec)
-        else cast(KVCacheSpec, group_or_spec)
+    return int(
+        group.kv_cache_spec.max_num_blocks_per_req(vllm_config, resolved_max_len)
     )
-    return int(spec.max_num_blocks_per_req(vllm_config, resolved_max_len))
 
 
 def group_spec_kind(group: KVCacheGroupEntry) -> KVCacheSpecKind:

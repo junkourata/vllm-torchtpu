@@ -275,7 +275,9 @@ class TPURaidenOffloadingScheduler(OffloadingConnectorScheduler):
                 group.group_idx: group.tokens_per_chunk for group in group_configs
             },
             mamba_group_ids={
-                group.group_idx for group in group_configs if is_mamba_entry(group)
+                group.group_idx
+                for group in group_configs
+                if is_mamba_entry(group.kv_cache_spec)
             },
         )
         return split_external_hit(tokens_by_source, num_external_tokens)

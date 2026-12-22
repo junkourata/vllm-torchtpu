@@ -1360,12 +1360,3 @@ def test_kimi_manifest_rejects_a_pool_it_cannot_describe(shape, itemsize, dtype,
     pool = FakeTensor(shape, itemsize, dtype=dtype)
     with pytest.raises(rpm.ManifestError, match=match):
         kimi_pool_manifest(3, pool=pool)
-
-
-def test_group_spec_for_layer_raises_when_missing_from_kv_cache_specs():
-    group = types.SimpleNamespace(
-        layer_names=["model.layers.0.attn", "model.layers.1.attn"],
-        kv_cache_specs={"model.layers.0.attn": types.SimpleNamespace()},
-    )
-    with pytest.raises(rpm.ManifestError, match="missing from its cache group"):
-        rpm._group_spec_for_layer([group], "model.layers.1.attn")

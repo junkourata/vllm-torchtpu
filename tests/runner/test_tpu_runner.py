@@ -48,6 +48,8 @@ from vllm.distributed.kv_transfer.kv_connector.v1.offloading.metrics import (
 )
 from vllm.v1.kv_cache_interface import (
     FullAttentionSpec,
+    KVCacheConfig,
+    KVCacheGroupSpec,
     MambaSpec,
     UniformTypeKVCacheSpecs,
 )
@@ -2066,6 +2068,23 @@ class TestAttentionMetadataBuilder:
             )
             block_tables.append(bt)
         runner.input_batch.block_table = block_tables
+        default_spec = FullAttentionSpec(
+            block_size=16,
+            num_kv_heads=2,
+            head_size=128,
+            dtype=torch.bfloat16,
+            page_size_padded=16384,
+        )
+        runner.kv_cache_config = KVCacheConfig(
+            num_blocks=max_num_blocks_per_req,
+            kv_cache_tensors=[],
+            kv_cache_groups=[
+                KVCacheGroupSpec(
+                    layer_names=[f"attn.{gid}"], kv_cache_spec=default_spec
+                )
+                for gid in range(num_groups)
+            ],
+        )
         return runner
 
     def _make_builder(self, runner, kv_cache_group_id=0, spec=None):
@@ -2077,6 +2096,9 @@ class TestAttentionMetadataBuilder:
                 dtype=torch.bfloat16,
                 page_size_padded=16384,
             )
+        runner.kv_cache_config.kv_cache_groups[kv_cache_group_id] = KVCacheGroupSpec(
+            layer_names=["attn.0"], kv_cache_spec=spec
+        )
         config = MagicMock()
         config.parallel_config.decode_context_parallel_size = 1
         return AttentionMetadataBuilder(
@@ -3685,14 +3707,20 @@ def _dummy_run_stand_in(monkeypatch, forward_model):
     bt.max_num_blocks_per_req = 4
     bt.get_cpu_tensor.return_value = torch.zeros((4, 4), dtype=torch.int32)
     runner.input_batch = SimpleNamespace(block_table=[bt])
+    spec = FullAttentionSpec(
+        block_size=16,
+        num_kv_heads=2,
+        head_size=128,
+        dtype=torch.bfloat16,
+        page_size_padded=16384,
+    )
+    runner.kv_cache_config = KVCacheConfig(
+        num_blocks=4,
+        kv_cache_tensors=[],
+        kv_cache_groups=[KVCacheGroupSpec(layer_names=["attn.0"], kv_cache_spec=spec)],
+    )
     builder = AttentionMetadataBuilder(
-        kv_cache_spec=FullAttentionSpec(
-            block_size=16,
-            num_kv_heads=2,
-            head_size=128,
-            dtype=torch.bfloat16,
-            page_size_padded=16384,
-        ),
+        kv_cache_spec=spec,
         layer_names=["attn.0"],
         vllm_config=MagicMock(),
         device=runner.device,

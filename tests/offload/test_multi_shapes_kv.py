@@ -34,6 +34,7 @@ from vllm.v1.kv_cache_interface import (
     FullAttentionSpec,
     KVCacheConfig,
     KVCacheGroupSpec,
+    MambaSpec,
     MLAAttentionSpec,
     SlidingWindowMLASpec,
     UniformTypeKVCacheSpecs,
@@ -332,17 +333,41 @@ def test_resolve_kernel_geometry_rejects_heterogeneous_single_group():
         raiden_store.resolve_kernel_geometry(SimpleNamespace(), cfg)
 
 
+def test_resolve_attention_geometry_accepts_uniform_single_group():
+    """Single-group UniformTypeKVCacheSpecs with identical full-attention
+    leaves must resolve to their shared geometry."""
+    spec = FullAttentionSpec(
+        block_size=16, num_kv_heads=2, head_size=64, dtype=torch.bfloat16
+    )
+    cfg = KVCacheConfig(
+        num_blocks=4,
+        kv_cache_tensors=[],
+        kv_cache_groups=[
+            KVCacheGroupSpec(
+                layer_names=["attn.0", "attn.1"],
+                kv_cache_spec=UniformTypeKVCacheSpecs(
+                    block_size=16,
+                    kv_cache_specs={"attn.0": spec, "attn.1": spec},
+                ),
+            )
+        ],
+    )
+    vllm_config = MagicMock()
+    vllm_config.model_config.get_head_size.return_value = 64
+    vllm_config.model_config.use_mla = False
+    with patch.object(
+        raiden_store,
+        "_attention_backend_page",
+        return_value=(16, (16, 2, 64)),
+    ):
+        spec0, kbs, shape = raiden_store.resolve_attention_geometry(vllm_config, cfg)
+    assert spec0 == spec
+    assert (kbs, shape) == (16, (16, 2, 64))
+
+
 def test_resolve_attention_geometry_rejects_heterogeneous_hybrid_attention_group():
     """Multi-group hybrid resolution must check every attention leaf in every
     group, not only each group's representative spec."""
-    from vllm.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheConfig,
-        KVCacheGroupSpec,
-        MambaSpec,
-        UniformTypeKVCacheSpecs,
-    )
-
     spec_a = FullAttentionSpec(
         block_size=16, num_kv_heads=2, head_size=64, dtype=torch.bfloat16
     )

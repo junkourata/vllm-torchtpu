@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import functools
 import weakref
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -35,10 +34,10 @@ from vllm.v1.kv_cache_interface import (
 from vllm_torchtpu.compilation.decorators import tpu_compile
 from vllm_torchtpu.core.kv_cache_compat import (
     KVCacheGroupEntry,
-    KVCacheLayerEntry,
     get_mamba_num_prefill_checkpoint_blocks,
     get_mamba_num_speculative_blocks,
     group_max_num_blocks_per_req,
+    group_representative_entry,
     is_uniform_type_spec,
 )
 from vllm_torchtpu.layers.core.pcp_metadata import PcpMetadata
@@ -51,32 +50,16 @@ from vllm_torchtpu.layers.core.sequence_layout import (
 )
 
 
-def _resolve_kv_group(
-    runner: object,
-    kv_cache_group_id: int,
-    fallback_spec: KVCacheLayerEntry,
-) -> KVCacheGroupEntry | KVCacheLayerEntry:
-    kv_cache_config = getattr(runner, "kv_cache_config", None)
-    kv_cache_groups = getattr(kv_cache_config, "kv_cache_groups", None)
-    if isinstance(kv_cache_groups, Sequence) and kv_cache_group_id < len(
-        kv_cache_groups
-    ):
-        group = kv_cache_groups[kv_cache_group_id]
-        if group is not None:
-            return cast(KVCacheGroupEntry | KVCacheLayerEntry, group)
-    return fallback_spec
-
-
 def attention_block_table_width(
     block_table: Any,
-    spec: KVCacheGroupEntry | KVCacheLayerEntry,
+    group: KVCacheGroupEntry,
     vllm_config: Any,
     model_len: int | None = None,
 ) -> int:
     """Match allocated, rank-local kernel page ordinals, including block splits."""
     if model_len is None:
         return block_table.max_num_blocks_per_req
-    pages = group_max_num_blocks_per_req(spec, vllm_config, model_len)
+    pages = group_max_num_blocks_per_req(group, vllm_config, model_len)
     return min(
         pages * getattr(block_table, "blocks_per_kv_block", 1),
         block_table.max_num_blocks_per_req,
@@ -541,11 +524,12 @@ class AttentionMetadataBuilder(BaseAttentionMetadataBuilder):
         # Store num_speculative_blocks for groups declaring prefill checkpoints
         # (None otherwise) so _gather_prefill_ckpt_ids knows how many trailing
         # speculative columns to scan for relocated blocks.
-        kv_group = _resolve_kv_group(runner, kv_cache_group_id, kv_cache_spec)
+        kv_group = runner.kv_cache_config.kv_cache_groups[kv_cache_group_id]
+        kv_entry = group_representative_entry(kv_group)
         self.prefill_ckpt_spec_blocks: int | None = (
-            get_mamba_num_speculative_blocks(kv_group)
+            get_mamba_num_speculative_blocks(kv_entry)
             if self.is_mamba_group
-            and get_mamba_num_prefill_checkpoint_blocks(kv_group) > 0
+            and get_mamba_num_prefill_checkpoint_blocks(kv_entry) > 0
             else None
         )
         self.has_prefill_ckpt_blocks = self.prefill_ckpt_spec_blocks is not None
@@ -614,12 +598,12 @@ class AttentionMetadataBuilder(BaseAttentionMetadataBuilder):
             spec = self.kv_cache_spec
             first_spec = spec.first_spec if is_uniform_type_spec(spec) else spec
             if isinstance(first_spec, AttentionSpec):
-                group_or_spec = _resolve_kv_group(
-                    runner, self.kv_cache_group_id, self.kv_cache_spec
-                )
+                kv_group = runner.kv_cache_config.kv_cache_groups[
+                    self.kv_cache_group_id
+                ]
                 target_num_blocks = attention_block_table_width(
                     block_table_obj,
-                    group_or_spec,
+                    kv_group,
                     self.vllm_config,
                     runner.most_model_len,
                 )

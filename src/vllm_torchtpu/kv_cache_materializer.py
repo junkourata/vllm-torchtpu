@@ -30,13 +30,13 @@ from vllm_torchtpu.block_major_pool import BlockMajorPoolLayout
 from vllm_torchtpu.core.kv_cache_compat import (
     group_block_size,
     group_layer_page_size_bytes,
+    group_representative_entry,
     group_representative_spec,
     group_spec_for_builder,
     is_encoder_only_spec,
     is_full_attention_entry,
     is_mamba_entry,
     is_uniform_type_spec,
-    iter_leaf_specs,
 )
 
 _FP8_DTYPES = (torch.float8_e4m3fn, torch.float8_e5m2)
@@ -182,7 +182,10 @@ def _pool_attention_geometry(
 ) -> tuple[AttentionSpec, Any, int] | None:
     """(attention spec, backend, kernel block size) of the unified pool,
     or None when the config has no hybrid attention+mamba sharing."""
-    has_mamba = any(is_mamba_entry(group) for group in kv_cache_config.kv_cache_groups)
+    has_mamba = any(
+        is_mamba_entry(group_representative_entry(group))
+        for group in kv_cache_config.kv_cache_groups
+    )
     if not has_mamba:
         return None
     candidates = [
@@ -208,11 +211,7 @@ def _pool_attention_geometry(
             (
                 g
                 for g in candidates
-                if is_full_attention_entry(
-                    kv_cache_config.kv_cache_groups[g.kv_cache_group_id]
-                    if g.kv_cache_group_id < len(kv_cache_config.kv_cache_groups)
-                    else g.kv_cache_spec
-                )
+                if is_full_attention_entry(g.kv_cache_spec)
                 and not isinstance(g.kv_cache_spec, MLAAttentionSpec)
                 and g.kv_cache_spec.tokens_per_state == 1
             ),
@@ -520,8 +519,6 @@ def _can_allocate_attention_cache_directly(
         if not isinstance(rep, AttentionSpec):
             return False
         if is_uniform_type_spec(group_spec_for_builder(group)):
-            return False
-        if any(leaf != rep for leaf in iter_leaf_specs(group)):
             return False
     return True
 
