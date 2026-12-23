@@ -13,6 +13,8 @@
 # limitations under the License.
 """Encoder outputs as row handles read back as the items they were stored as."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 import torch
@@ -76,3 +78,23 @@ def test_mixed_row_handles_and_tensors_concatenate_in_order():
     loose = torch.full((2, 4), 7.0)
     got = concat_embeds([a, loose, c], torch.clone)
     assert torch.equal(got, torch.cat([FIRST[:3], loose, SECOND]))
+
+
+@pytest.mark.parametrize("method", ["ngram", "eagle3"])
+def test_row_handles_with_a_drafter(monkeypatch, method):
+    """ngram and eagle3 never read encoder outputs, so they keep row handles."""
+    import vllm.distributed.ec_transfer as ec_transfer
+
+    from vllm_torchtpu.runner import mm_encoder_manager, mm_encoder_rows
+
+    monkeypatch.setattr(ec_transfer, "has_ec_transfer", lambda: False)
+    monkeypatch.setattr(mm_encoder_manager, "row_handles_reason", lambda *_: None)
+    runner = SimpleNamespace(
+        speculative_config=SimpleNamespace(method=method),
+        _pp_is_first=True,
+        _encoder_outside_budget_graphs=lambda: None,
+        vllm_config=None,
+        model=None,
+    )
+
+    assert mm_encoder_rows.disabled_reason(runner) is None
